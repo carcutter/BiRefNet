@@ -155,6 +155,22 @@ selection metric (`val_select_metric`), and any decoder-architecture change (E2/
 |---|---|---|---|---|---|---|---|---|
 | _(none yet)_ | | | | | | | | |
 
+### Pretraining-method experiments (full finetune; decoder-architecture comparison)
+
+Which per-view output architecture generalizes best when finetuning the WHOLE model on all image
+types at once? Three runs identical except the decoder stage — see [`docs/PRETRAIN_METHODS.md`](docs/PRETRAIN_METHODS.md).
+**Shared:** stock general Swin-L init (`weights/BiRefNet-general-...-epoch_216.pth`), full finetune
+(encoder trained), 1024² fp16 **bs=2**, 3 categories **interior 8,330 / interior_details 5,359 /
+cubemap 1,068** (13,280 train / 1,477 val; cubemap val pano-disjoint), balanced per-view sampling,
+**macro Contour_mIoU** selection, ≤40 ep + early stop. Heads/decoders cloned from the pretrained
+single decoder at init.
+
+| Experiment | Config | Architecture | Params | Result (macro; per-view interior / interior_details / cubemap) |
+|---|---|---|---|---|
+| baseline | `pretrain-method-baseline.yaml` | 1 shared decoder + 1 head | 220.2M | _running_ |
+| 3× heads | `pretrain-method-heads.yaml` | shared decoder + 3× 1×1 output heads | 220.2M | _running_ |
+| 3 decoders | `pretrain-method-decoders.yaml` | shared encoder + 3 full decoders | 256.8M | _running_ |
+
 ## External / third-party
 
 - **`PDFNet`** (2026-06-25): third-party salient-object/segmentation network kept in the weights

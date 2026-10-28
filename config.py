@@ -183,6 +183,18 @@ class Config():
         self.stratify_split = False      # hold out val_split PER view (else one global rng split)
         self.val_select_metric = 'micro' # best.pth selection: 'micro' (pooled) or 'macro' (mean over views)
 
+        # --- Multi-decoder / multi-head architectures (pretraining-method experiments) ----------
+        # Full encoder-decoder finetune with a per-view output stage. OFF by default ('single').
+        #   'single'  : one shared decoder + one output head (baseline BiRefNet).
+        #   'heads'   : one shared decoder trunk, N parallel 1x1 output convs (one per view).
+        #   'decoders': N full decoders (one per view), shared encoder.
+        # multidecoder_views is the ordered view list; a sample's view name -> its index selects the
+        # head/decoder. The heads/decoders are initialized by cloning the pretrained single decoder.
+        # Read from env so the model's own Config() (built inside BiRefNet.__init__) matches the
+        # training run's choice — same mechanism as BIREFNET_BB (train.py exports these pre-import).
+        self.multidecoder_mode = os.environ.get('BIREFNET_MD_MODE', 'single')
+        self.multidecoder_views = [v for v in os.environ.get('BIREFNET_MD_VIEWS', '').split(',') if v]
+
         self.optimizer = ['Adam', 'AdamW'][1]
         self.lr_decay_epochs = [1e5]    # Set to negative N to decay the lr in the last N-th epoch.
         self.lr_decay_rate = 0.5

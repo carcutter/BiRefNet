@@ -52,7 +52,15 @@ class BiRefNet(
                 for _ in range(eval(self.config.squeeze_block.split('_x')[1]))
             ])
 
-        self.decoder = Decoder(channels)
+        # Per-view output stage (pretraining-method experiments). 'single'/'heads' keep one shared
+        # decoder (heads routes the final 1x1 conv per view, inside Decoder); 'decoders' builds one
+        # full decoder per view, routed in forward. See config.multidecoder_*.
+        self._md_mode = getattr(self.config, 'multidecoder_mode', 'single')
+        self._md_views = list(getattr(self.config, 'multidecoder_views', []))
+        if self._md_mode == 'decoders' and self._md_views:
+            self.decoders = nn.ModuleList([Decoder(channels) for _ in self._md_views])
+        else:
+            self.decoder = Decoder(channels)
 
         if self.config.freeze_bb:
             # Freeze the backbone...
@@ -98,7 +106,7 @@ class BiRefNet(
             )
         return (x1, x2, x3, x4), class_preds
 
-    def forward_ori(self, x):
+    def forward_ori(self, x, view_ids=None):
         ########## Encoder ##########
         (x1, x2, x3, x4), class_preds = self.forward_enc(x)
         if self.config.squeeze_block:
@@ -107,13 +115,71 @@ class BiRefNet(
         features = [x, x1, x2, x3, x4]
         if self.training and self.config.out_ref:
             features.append(laplacian(torch.mean(x, dim=1).unsqueeze(1), kernel_size=5))
-        scaled_preds = self.decoder(features)
+        scaled_preds = self.decoder(features, view_ids=view_ids)
         return scaled_preds, class_preds
 
-    def forward(self, x):
-        scaled_preds, class_preds = self.forward_ori(x)
+    def forward(self, x, view_ids=None):
+        # 'decoders' mode: shared encoder, one full decoder per view (routed per sample).
+        if getattr(self, '_md_mode', 'single') == 'decoders' and hasattr(self, 'decoders'):
+            return self._forward_decoders(x, view_ids)
+        scaled_preds, class_preds = self.forward_ori(x, view_ids=view_ids)
         class_preds_lst = [class_preds]
         return [scaled_preds, class_preds_lst] if self.training else scaled_preds
+
+    def _forward_decoders(self, x, view_ids):
+        """One full decoder per view, shared encoder. Every decoder runs on the FULL batch and each
+        sample's output is gathered from its view's decoder. Running on the full batch (rather than
+        per-view sub-batches) keeps BatchNorm valid — a size-1 view sub-batch would crash the ASPP
+        global-avg-pool BN. Unselected rows get no gradient, so routing is still exact."""
+        (x1, x2, x3, x4), class_preds = self.forward_enc(x)
+        if self.config.squeeze_block:
+            x4 = self.squeeze_module(x4)
+        features = [x, x1, x2, x3, x4]
+        if self.training and self.config.out_ref:
+            features.append(laplacian(torch.mean(x, dim=1).unsqueeze(1), kernel_size=5))
+        B = x.shape[0]
+        if view_ids is None:
+            view_ids = torch.zeros(B, dtype=torch.long, device=x.device)
+        else:
+            view_ids = view_ids.to(x.device).long()
+        outs_per_dec = [dec(features) for dec in self.decoders]   # each decoder sees the full batch
+        out = self._gather_decoder_outputs(outs_per_dec, view_ids)
+        if self.training:
+            return [out, [class_preds]]
+        return out
+
+    def _gather_decoder_outputs(self, outs_per_dec, view_ids):
+        """Select each sample's output from its view's decoder, preserving the output structure
+        (eval: [p1]; train+out_ref: [[gdt_pred, gdt_label], outs])."""
+        def gather(pick):
+            stacked = torch.stack([pick(o) for o in outs_per_dec], dim=0)   # (N_views, B, ...)
+            idx = view_ids.view(1, -1, *([1] * (stacked.dim() - 2))).expand(1, *stacked.shape[1:])
+            return stacked.gather(0, idx).squeeze(0)
+
+        sample = outs_per_dec[0]
+        if self.training and self.config.out_ref:
+            n_gdt = len(sample[0][0])
+            n_outs = len(sample[1])
+            gdt_pred = [gather(lambda o, s=s: o[0][0][s]) for s in range(n_gdt)]
+            gdt_label = [gather(lambda o, s=s: o[0][1][s]) for s in range(n_gdt)]
+            outs = [gather(lambda o, s=s: o[1][s]) for s in range(n_outs)]
+            return [[gdt_pred, gdt_label], outs]
+        return [gather(lambda o, s=s: o[s]) for s in range(len(sample))]
+
+    def load_single_decoder_pretrained(self, state_dict):
+        """Load a SINGLE-decoder checkpoint, broadcasting its decoder (and output-head) weights
+        into every per-view decoder/head so all views start from the pretrained decoder."""
+        res = self.load_state_dict(state_dict, strict=False)
+        if self._md_mode == 'decoders' and hasattr(self, 'decoders'):
+            dec_sd = {k[len('decoder.'):]: v for k, v in state_dict.items() if k.startswith('decoder.')}
+            for d in self.decoders:
+                d.load_state_dict(dec_sd, strict=True)
+        elif self._md_mode == 'heads' and hasattr(self.decoder, 'conv_out1_heads'):
+            head_sd = {k[len('decoder.conv_out1.'):]: v for k, v in state_dict.items()
+                       if k.startswith('decoder.conv_out1.')}
+            for h in self.decoder.conv_out1_heads:
+                h.load_state_dict(head_sd, strict=True)
+        return res
 
 
 class Decoder(nn.Module):
@@ -160,7 +226,15 @@ class Decoder(nn.Module):
         self.decoder_block3 = DecoderBlock(dec_blk_in_channels[1], dec_blk_out_channels[1])
         self.decoder_block2 = DecoderBlock(dec_blk_in_channels[2], dec_blk_out_channels[2])
         self.decoder_block1 = DecoderBlock(dec_blk_in_channels[3], dec_blk_out_channels[3])
-        self.conv_out1 = nn.Sequential(nn.Conv2d(dec_blk_out_channels[3] + (ipt_blk_out_channels[3] if self.config.dec_ipt else 0), 1, 1, 1, 0))
+        _out_in = dec_blk_out_channels[3] + (ipt_blk_out_channels[3] if self.config.dec_ipt else 0)
+        self.conv_out1 = nn.Sequential(nn.Conv2d(_out_in, 1, 1, 1, 0))
+        # Method 2: N parallel 1x1 output heads (one per view). The shared decoder trunk is
+        # unchanged; only the final conv is per-view. Heads are cloned from conv_out1 at load time.
+        self._md_mode = getattr(self.config, 'multidecoder_mode', 'single')
+        self._md_nviews = len(getattr(self.config, 'multidecoder_views', []))
+        if self._md_mode == 'heads' and self._md_nviews > 0:
+            self.conv_out1_heads = nn.ModuleList(
+                [nn.Sequential(nn.Conv2d(_out_in, 1, 1, 1, 0)) for _ in range(self._md_nviews)])
 
         # Backbone+PyramidNeck --> lateral block --> DecoderBlock
         self.lateral_block4 = LateralBlock(bb_neck_out_channels[1], dec_blk_out_channels[0])
@@ -186,7 +260,7 @@ class Decoder(nn.Module):
                 self.gdt_convs_attn_3 = nn.Sequential(nn.Conv2d(_N, 1, 1, 1, 0))
                 self.gdt_convs_attn_2 = nn.Sequential(nn.Conv2d(_N, 1, 1, 1, 0))
 
-    def forward(self, features):
+    def forward(self, features, view_ids=None):
         if self.training and self.config.out_ref:
             outs_gdt_pred = []
             outs_gdt_label = []
@@ -285,7 +359,15 @@ class Decoder(nn.Module):
         if self.config.dec_ipt:
             patches_batch = image2patches(x, patch_ref=_p1, transformation='b c (hg h) (wg w) -> b (c hg wg) h w') if self.split else x
             _p1 = torch.cat((_p1, self.ipt_blk1(F.interpolate(patches_batch, size=x.shape[2:], mode='bilinear', align_corners=True))), 1)
-        p1_out = self.conv_out1(_p1)
+        if self._md_mode == 'heads' and self._md_nviews > 0 and view_ids is not None:
+            # Per-sample 1x1 head. Each head is a cheap 1x1 conv over the full batch; gather picks
+            # each sample's own head output. Routing applies in both train and eval.
+            vid = view_ids.to(_p1.device).long()
+            stacked = torch.stack([h(_p1) for h in self.conv_out1_heads], dim=0)   # (N, B, 1, H, W)
+            gather_idx = vid.view(1, -1, 1, 1, 1).expand(1, *stacked.shape[1:])
+            p1_out = stacked.gather(0, gather_idx).squeeze(0)
+        else:
+            p1_out = self.conv_out1(_p1)
 
         if self.config.ms_supervision and self.training:
             outs.append(m4)

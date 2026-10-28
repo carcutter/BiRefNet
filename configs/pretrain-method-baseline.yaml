@@ -1,0 +1,53 @@
+# Pretraining-method experiment 1/3 — BASELINE: full encoder-decoder finetune, ONE decoder.
+# Compares against -heads (N 1x1 output heads) and -decoders (N full decoders). All three train on
+# the SAME 3-category data/split from the SAME stock-general init; only the decoder architecture
+# differs, so the comparison is fair.
+#
+# Data (interior + interior_details + cubemap, present-on-disk): 13,280 train / 1,477 val.
+#   interior 7,497/833 · interior_details 4,823/536 · cubemap 960/108 (cubemap split pano-level).
+#   Built by tools/build_pretrain_method_csv.py --present-only.
+# Balanced per-view sampling (each view drawn equally) + macro Contour_mIoU selection, so every
+# category matters equally. Encoder is TRAINED (full finetune): no freeze_bb.
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+# ---- Base init (shared by all three experiments) ----
+resume: weights/BiRefNet-general-resolution_512x512-fp16-epoch_216.pth
+start_epoch: 1                 # the resume name has 'epoch_216'; force a fresh finetune from epoch 1
+
+# ---- Training loop ----
+epochs: 40                     # cap; early stopping usually ends sooner (finetune from a good base)
+batch_size: 2                  # full Swin-L @1024 is heavy; bs>2 OOMs the 3-decoder variant (fair bs)
+ckpt_dir: runs/pretrain-method-baseline
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+# ---- Checkpointing / early stop ----
+save_step: 5
+save_last: 100
+early_stop_patience: 8
+early_stop_min_delta: 0.0
+
+# ---- Model ----
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: single
+
+# ---- Dataset / split (explicit 3-category train/val) ----
+train_csv: data/interior_segmentation/pretrain_method_3cat_train.csv
+val_csv: data/interior_segmentation/pretrain_method_3cat_test.csv
+num_workers: 8
+
+# ---- Multi-domain training knobs ----
+balance_views: true            # per-view WeightedRandomSampler (interior/interior_details/cubemap)
+val_select_metric: macro       # best.pth = mean of per-view Contour_mIoU (every category equal)
+
+# ---- Experiment logging ----
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: pretrain-method-baseline
+wandb_entity: meero_rd
+
+# ---- Metrics ----
+contour_radius: 4

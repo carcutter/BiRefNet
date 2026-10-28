@@ -36,15 +36,28 @@ def _preset_backbone_env():
             if a.startswith(name + '='):
                 return a.split('=', 1)[1]
         return None
-    bb = _flag('--bb')
-    if bb is None:
-        cfg_path = _flag('--config')
-        if cfg_path and os.path.isfile(cfg_path):
-            import yaml
-            with open(cfg_path) as f:
-                bb = (yaml.safe_load(f) or {}).get('bb')
+    # The multidecoder mode/views also change the model's architecture (per-view heads/decoders),
+    # built inside BiRefNet.__init__ from its own Config(), so they must be exported the same way.
+    _yaml = {}
+    cfg_path = _flag('--config')
+    if cfg_path and os.path.isfile(cfg_path):
+        import yaml
+        with open(cfg_path) as f:
+            _yaml = yaml.safe_load(f) or {}
+
+    bb = _flag('--bb') or _yaml.get('bb')
     if bb:
         os.environ['BIREFNET_BB'] = str(bb)
+
+    md_mode = _flag('--multidecoder_mode') or _yaml.get('multidecoder_mode')
+    if md_mode:
+        os.environ['BIREFNET_MD_MODE'] = str(md_mode)
+    md_views = _flag('--multidecoder_views')
+    if md_views is None:
+        yv = _yaml.get('multidecoder_views')
+        md_views = ','.join(yv) if isinstance(yv, (list, tuple)) else yv
+    if md_views:
+        os.environ['BIREFNET_MD_VIEWS'] = str(md_views)
 
 
 _preset_backbone_env()
@@ -193,6 +206,15 @@ def build_parser():
     p.add_argument('--view_column', default=None, type=str,
                    help='CSV column holding the canonical view label (default "view"). Falls back to '
                         'deriving the view from the legacy "dataset" column when this column is absent.')
+    p.add_argument('--multidecoder_mode', default=None, type=str, choices=['single', 'heads', 'decoders'],
+                   help="Per-view output stage: 'single' (baseline), 'heads' (N 1x1 output convs on a "
+                        "shared decoder), 'decoders' (N full decoders, shared encoder).")
+    p.add_argument('--multidecoder_views', default=None, type=str,
+                   help='Comma-separated ordered view list for multidecoder routing, e.g. '
+                        '"interior,interior_details,cubemap". Index = head/decoder index.')
+    p.add_argument('--start_epoch', default=None, type=int,
+                   help='Force the starting epoch (overrides parsing epoch_N from the --resume '
+                        'filename). Use when finetuning from a base checkpoint whose name has an epoch.')
     return p
 
 
@@ -229,6 +251,10 @@ if args.val_select_metric is not None:
     config.val_select_metric = args.val_select_metric
 if args.view_column is not None:
     config.view_column = args.view_column
+if args.multidecoder_mode is not None:
+    config.multidecoder_mode = args.multidecoder_mode
+if args.multidecoder_views is not None:
+    config.multidecoder_views = [v.strip() for v in args.multidecoder_views.split(',') if v.strip()]
 if args.input_size is not None:
     parts = [int(v) for v in str(args.input_size).lower().replace('x', ',').split(',') if v.strip()]
     if len(parts) == 1:
@@ -465,12 +491,34 @@ def init_models_optimizers(epochs, to_be_distributed):
             logger.info("=> loading checkpoint '{}'".format(args.resume))
             state_dict = torch.load(args.resume, map_location='cpu', weights_only=True)
             state_dict = check_state_dict(state_dict)
-            model.load_state_dict(state_dict)
+            if bool(getattr(config, 'multidecoder_views', [])) and getattr(config, 'multidecoder_mode', 'single') != 'single':
+                # Broadcast the single pretrained decoder/head into every per-view decoder/head so all
+                # views start identical. Returns (missing, unexpected); the per-view params are the
+                # expected "missing" (they get filled by the broadcast) — report any OTHER missing.
+                res = model.load_single_decoder_pretrained(state_dict)
+                other_missing = [k for k in res.missing_keys
+                                 if not (k.startswith('decoders.') or '.conv_out1_heads.' in k)]
+                logger.info("=> multidecoder '{}' ({} views): broadcast pretrained decoder; "
+                            "{} unexpected, {} non-routing missing keys".format(
+                                config.multidecoder_mode, len(config.multidecoder_views),
+                                len(res.unexpected_keys), len(other_missing)))
+                if other_missing:
+                    logger.info("   non-routing missing (first 8): {}".format(other_missing[:8]))
+            else:
+                model.load_state_dict(state_dict)
             global epoch_st
             # Smoke runs want to actually iterate, so ignore the resume file's epoch suffix —
             # otherwise range(epoch_st, args.epochs+1) is empty and the training loop never runs.
+            # A non-"epoch_N" checkpoint name (e.g. the stock general weights) has no epoch to parse,
+            # so we start from epoch 1.
             if not args.smoke_test:
-                epoch_st = int(args.resume.rstrip('.pth').split('epoch_')[-1]) + 1
+                if args.start_epoch is not None:
+                    epoch_st = args.start_epoch
+                else:
+                    try:
+                        epoch_st = int(args.resume.rstrip('.pth').split('epoch_')[-1]) + 1
+                    except ValueError:
+                        epoch_st = 1
         else:
             logger.info("=> no checkpoint found at '{}'".format(args.resume))
     # Optionally freeze the encoder (decoder-only fine-tune). Must run BEFORE torch.compile / DDP
@@ -631,6 +679,7 @@ class Trainer:
         # so single-domain runs pay nothing and behave exactly as before.
         label_to_domain = getattr(self.val_loader.dataset, 'label_to_domain', {})
         multi_view = len(getattr(self.val_loader.dataset, 'domain_counts', {})) > 1
+        _md_views = list(getattr(config, 'multidecoder_views', []))   # for per-view routing in eval
         per_view = {}    # view -> {'iou','f1','mae','contour_miou','count'}
         first_batch_tb = None    # cache the first val batch's tensors for TB image panel
         for batch_idx, batch in enumerate(self.val_loader):
@@ -639,8 +688,14 @@ class Trainer:
             inputs = batch[0].to(val_device, non_blocking=True)
             gts = batch[1]
             label_paths = batch[2]
+            val_view_ids = None
+            if _md_views:
+                v2i = {v: i for i, v in enumerate(_md_views)}
+                val_view_ids = torch.tensor(
+                    [v2i.get(label_to_domain.get(lp, ''), 0) for lp in label_paths],
+                    dtype=torch.long, device=val_device)
             with val_autocast:
-                preds = model(inputs)
+                preds = model(inputs, view_ids=val_view_ids)
             if isinstance(preds, (list, tuple)):
                 preds = preds[-1]
             preds_logits = preds.to(torch.float32)
@@ -745,6 +800,12 @@ class Trainer:
         return contour_miou    # higher = better; used for early stopping in main()
 
     def _train_batch(self, batch):
+        # Multi-decoder/head: the dataset appends a per-sample view id as the LAST element. Split it
+        # off first so the rest of the batch keeps its usual layout (…, weight_map?).
+        view_ids = None
+        if bool(getattr(config, 'multidecoder_views', [])):
+            view_ids = batch[-1]
+            batch = batch[:-1]
         if args.use_accelerate:
             inputs = batch[0]#.to(device)
             gts = batch[1]#.to(device)
@@ -756,12 +817,14 @@ class Trainer:
             gts = batch[1].to(device, non_blocking=True)
             class_labels = batch[2].to(device, non_blocking=True)
             weight_map = batch[3].to(device, non_blocking=True) if len(batch) > 3 else None
+        if view_ids is not None:
+            view_ids = view_ids.to(device, non_blocking=True)
         self.optimizer.zero_grad(set_to_none=True)   # None grads: cheaper + slightly faster than zeroing
         # Autocast the model FORWARD only. BCE / BCELoss (PixLoss + the out_ref gdt loss) are unsafe
         # under fp16 autocast, so we compute every loss in fp32 below, upcasting the predictions.
         amp_ctx = torch.amp.autocast(device_type='cuda', dtype=self._amp_dtype) if self._use_amp else nullcontext()
         with amp_ctx:
-            scaled_preds, class_preds_lst = self.model(inputs)
+            scaled_preds, class_preds_lst = self.model(inputs, view_ids=view_ids)
         if config.out_ref:
             (outs_gdt_pred, outs_gdt_label), scaled_preds = scaled_preds
             for _idx, (_gdt_pred, _gdt_label) in enumerate(zip(outs_gdt_pred, outs_gdt_label)):

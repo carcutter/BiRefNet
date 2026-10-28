@@ -1,0 +1,49 @@
+# Pretraining-method experiment 3/3 — 3 FULL DECODERS: full encoder-decoder finetune with a SHARED
+# encoder and THREE full decoders (one per image type). A sample is routed to its view's decoder;
+# the three decoders are cloned from the pretrained decoder at init. Heaviest variant (256.8M params);
+# it sets the shared batch size (bs=2 @1024, since bs>2 OOMs here on a 46 GB L40S).
+# Same data/split/init as -baseline and -heads; only the decoder count differs.
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+# ---- Base init (shared) ----
+resume: weights/BiRefNet-general-resolution_512x512-fp16-epoch_216.pth
+start_epoch: 1
+
+# ---- Training loop ----
+epochs: 40
+batch_size: 2
+ckpt_dir: runs/pretrain-method-decoders
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+# ---- Checkpointing / early stop ----
+save_step: 5
+save_last: 100
+early_stop_patience: 8
+early_stop_min_delta: 0.0
+
+# ---- Model ----
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: decoders
+multidecoder_views: "interior,interior_details,cubemap"   # decoder index = position in this list
+
+# ---- Dataset / split ----
+train_csv: data/interior_segmentation/pretrain_method_3cat_train.csv
+val_csv: data/interior_segmentation/pretrain_method_3cat_test.csv
+num_workers: 8
+
+# ---- Multi-domain training knobs ----
+balance_views: true
+val_select_metric: macro
+
+# ---- Experiment logging ----
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: pretrain-method-decoders
+wandb_entity: meero_rd
+
+# ---- Metrics ----
+contour_radius: 4

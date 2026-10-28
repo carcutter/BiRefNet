@@ -192,6 +192,18 @@ class MyData(data.Dataset):
         from collections import Counter
         self.domain_counts = dict(Counter(self.domains))
         self.label_to_domain = dict(zip(self.label_paths, self.domains))
+        # Multi-decoder/head routing: map each sample's view name -> its index in config.multidecoder_views.
+        # When enabled, train __getitem__ returns this index so the model can route per view.
+        self.multidecoder_views = list(getattr(config, 'multidecoder_views', []))
+        self.return_view = bool(self.multidecoder_views)
+        if self.return_view:
+            v2i = {v: i for i, v in enumerate(self.multidecoder_views)}
+            self.view_ids = [v2i.get(d, -1) for d in self.domains]
+            unknown = sorted({d for d, i in zip(self.domains, self.view_ids) if i < 0})
+            if unknown:
+                raise SystemExit('multidecoder_views={} does not cover view(s) {} present in the data. '
+                                 'Add them to multidecoder_views or fix the CSV view column.'.format(
+                                     self.multidecoder_views, unknown))
         if len(self.domain_counts) > 1:
             print('[MyData] {} views in {} split: {}'.format(
                 len(self.domain_counts), 'train' if is_train else 'val',
@@ -332,6 +344,12 @@ class MyData(data.Dataset):
             image, label = self.transform_image(image), self.transform_label(label)
 
         if self.is_train:
+            if self.return_view:
+                # view id is ALWAYS last so train.py can split it off regardless of the weight slot.
+                vid = self.view_ids[index]
+                if weight is not None:
+                    return image, label, class_label, weight, vid
+                return image, label, class_label, vid
             if weight is not None:
                 return image, label, class_label, weight
             return image, label, class_label

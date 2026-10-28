@@ -1,5 +1,15 @@
 - [ ] Randomly drop the masks of the crops to make the model not rely too much on the masks
 
+## Pretraining-method experiments (full finetune; decoder-architecture comparison) — RUNNING
+
+Goal: best per-view output architecture when finetuning the whole model on interior +
+interior_details + cubemap at once. All from stock general Swin-L, bs=2 @1024, balanced sampling,
+macro selection. See docs/PRETRAIN_METHODS.md; run via `run_pretrain_methods.sh`.
+- [ ] 1. baseline — 1 shared decoder (`pretrain-method-baseline.yaml`)
+- [ ] 2. 3× 1×1 output heads (`pretrain-method-heads.yaml`)
+- [ ] 3. 3 full decoders (`pretrain-method-decoders.yaml`)
+- [ ] Compare best `Val/Contour_mIoU_macro` + per-view breakdown; record winners in MODELS.md.
+
 ## Experiments — shared encoder across the 4 views
 
 Views: **interior**, **interior details**, **exterior**, **exterior details**.
