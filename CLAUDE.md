@@ -15,6 +15,16 @@ its entry in `MODELS.md` in the same turn, before/at export time.** Record what 
 "Shared defaults" section; keep the "Augmentation timeline" accurate (which runs saw letterbox /
 half-crop). Do not let an export land without its MODELS.md entry.
 
+## Multi-domain segmentation (`feat/multi-domain-segmentation`)
+
+Generalizes the interior-only finetune to **all car views** (interior / interior_details /
+exterior / exterior_details / interior_360) — one shared task, several distributions. Canonical
+views: `view_mapping.py`. Training is view-aware via opt-in, default-off knobs (`view_column`,
+`view_from_dataset`, `balance_views`, `stratify_split`, `val_select_metric`) in `config.py` /
+`train.py`; build the index with `tools/build_multidomain_csv.py`. Full design, data plan and the
+E1/E2/E3 experiment matrix: `docs/MULTIDOMAIN.md` + `TODO.md`. Register multi-domain models in the
+MODELS.md "Multi-domain" section with per-view results.
+
 ## Environment
 
 Managed with [uv](https://docs.astral.sh/uv/). Dependencies live in `pyproject.toml` (mirrors `requirements.txt`, kept around for the shell scripts).

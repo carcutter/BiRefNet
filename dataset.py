@@ -11,6 +11,7 @@ from torchvision import transforms
 from image_proc import preproc
 from config import Config
 from runtime_crop import parse_crop_meta, crop_box_for
+from view_mapping import view_for_row, DEFAULT_VIEW
 from utils import path_to_image, path_to_binary_mask_from_colors, path_to_binary_mask_nonbg, path_to_binary_mask_auto, path_to_window_blob_map
 
 
@@ -90,8 +91,13 @@ class MyData(data.Dataset):
                         return cand
                 return os.path.join(candidate_roots[0], rel)   # let a clear FileNotFound surface downstream
 
-            # list of (img_abs, msk_abs, crop_meta); crop_meta is None unless the row carries
+            # list of (img_abs, msk_abs, crop_meta, view); crop_meta is None unless the row carries
             # wheel_boxes / crop_box columns (full originals cropped at load, see runtime_crop.py).
+            # view is the canonical multi-domain label (view_mapping.py): the explicit `view` CSV
+            # column when present, else derived from the legacy `dataset` column. Single-domain CSVs
+            # (no `view` column) all resolve to DEFAULT_VIEW unless derivation is left on.
+            _view_col = getattr(config, 'view_column', 'view')
+            _view_derive = getattr(config, 'view_from_dataset', True)
             pairs = []
             with open(csv_path, 'r', newline='') as f:
                 reader = csv.DictReader(f)
@@ -101,15 +107,33 @@ class MyData(data.Dataset):
                     msk_rel = (row.get('mask_path') or row.get('mask') or '').strip()
                     if not img_rel or not msk_rel:
                         continue
-                    pairs.append((_resolve(img_rel), _resolve(msk_rel), parse_crop_meta(row)))
+                    view = view_for_row(row, image_path=img_rel, view_column=_view_col,
+                                        derive=_view_derive, default=DEFAULT_VIEW)
+                    pairs.append((_resolve(img_rel), _resolve(msk_rel), parse_crop_meta(row), view))
 
             if val_split and 0.0 < val_split < 1.0:
                 # Deterministic 80/20-style split. Same seed + flipped is_train ⇒ disjoint subsets.
-                rng = np.random.default_rng(csv_split_seed)
-                idx = np.arange(len(pairs))
-                rng.shuffle(idx)
-                n_val = int(round(len(pairs) * val_split))
-                val_idx = set(idx[:n_val].tolist())
+                if getattr(config, 'stratify_split', False):
+                    # Stratified: hold out val_split WITHIN each view, so every view keeps the same
+                    # train/val proportion (a small view is not swallowed by a global shuffle). Each
+                    # view uses its own derived seed so membership is deterministic and disjoint.
+                    from collections import defaultdict
+                    by_view = defaultdict(list)
+                    for i, p in enumerate(pairs):
+                        by_view[p[3]].append(i)
+                    val_idx = set()
+                    for vi, (view, members) in enumerate(sorted(by_view.items())):
+                        rng = np.random.default_rng(csv_split_seed + vi)
+                        order = np.array(members)
+                        rng.shuffle(order)
+                        n_val = int(round(len(order) * val_split))
+                        val_idx.update(order[:n_val].tolist())
+                else:
+                    rng = np.random.default_rng(csv_split_seed)
+                    idx = np.arange(len(pairs))
+                    rng.shuffle(idx)
+                    n_val = int(round(len(pairs) * val_split))
+                    val_idx = set(idx[:n_val].tolist())
                 keep = (lambda i: i not in val_idx) if is_train else (lambda i: i in val_idx)
                 pairs = [p for i, p in enumerate(pairs) if keep(i)]
 
@@ -128,10 +152,12 @@ class MyData(data.Dataset):
             self.image_paths = [p[0] for p in pairs]
             self.label_paths = [p[1] for p in pairs]
             self.crop_metas = [p[2] for p in pairs]
+            self.domains = [p[3] for p in pairs]
             if max_samples and len(self.image_paths) > max_samples:
                 self.image_paths = self.image_paths[:max_samples]
                 self.label_paths = self.label_paths[:max_samples]
                 self.crop_metas = self.crop_metas[:max_samples]
+                self.domains = self.domains[:max_samples]
         else:
             dataset_root = os.path.join(config.data_root_dir, config.task)
             # datasets can be a list of different datasets for training on combined sets.
@@ -154,9 +180,22 @@ class MyData(data.Dataset):
 
         if not hasattr(self, 'crop_metas'):
             self.crop_metas = [None] * len(self.image_paths)
+        if not hasattr(self, 'domains'):
+            self.domains = [DEFAULT_VIEW] * len(self.image_paths)
         if self.load_all and any(self.crop_metas):
             raise SystemExit('Runtime-cropped CSV rows (wheel_boxes/crop_box) are not supported with '
                              'config.load_all=True (the crop is drawn per __getitem__).')
+
+        # Per-view bookkeeping used by the balanced sampler (train) and per-view metrics (val).
+        # label_to_domain lets validate() recover a sample's view from its label path (the val
+        # loader returns label_path as batch[2], so the returned tuple shape is unchanged).
+        from collections import Counter
+        self.domain_counts = dict(Counter(self.domains))
+        self.label_to_domain = dict(zip(self.label_paths, self.domains))
+        if len(self.domain_counts) > 1:
+            print('[MyData] {} views in {} split: {}'.format(
+                len(self.domain_counts), 'train' if is_train else 'val',
+                ', '.join('{}={}'.format(k, v) for k, v in sorted(self.domain_counts.items()))))
 
         if len(self.label_paths) != len(self.image_paths):
             set_image_paths = set([os.path.splitext(p.split(os.sep)[-1])[0] for p in self.image_paths])

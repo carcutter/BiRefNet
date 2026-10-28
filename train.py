@@ -180,6 +180,19 @@ def build_parser():
     p.add_argument('--crop_frac_area', default=None, type=lambda x: str(x).lower() == 'true',
                    help='True => the runtime wheel/random crop draws its size as a fraction of image '
                         'AREA (40-70%% => sqrt per side) instead of per-side. Needs wheel_boxes rows.')
+    # --- Multi-domain (multi-view) training ---
+    p.add_argument('--balance_views', default=None, type=lambda x: str(x).lower() == 'true',
+                   help='True => per-view WeightedRandomSampler on the train set so every view '
+                        '(interior/exterior/details/360) is drawn equally often. Non-DDP only.')
+    p.add_argument('--stratify_split', default=None, type=lambda x: str(x).lower() == 'true',
+                   help='True => when splitting a csv_index, hold out val_split WITHIN each view '
+                        '(stratified) instead of one global rng split.')
+    p.add_argument('--val_select_metric', default=None, type=str, choices=['micro', 'macro'],
+                   help="best.pth / early-stop metric: 'micro' (pooled Contour_mIoU, default) or "
+                        "'macro' (unweighted mean of per-view Contour_mIoU).")
+    p.add_argument('--view_column', default=None, type=str,
+                   help='CSV column holding the canonical view label (default "view"). Falls back to '
+                        'deriving the view from the legacy "dataset" column when this column is absent.')
     return p
 
 
@@ -208,6 +221,14 @@ if args.letterbox_prob is not None:
     config.letterbox_prob = args.letterbox_prob
 if args.crop_frac_area is not None:
     config.crop_frac_area = args.crop_frac_area
+if args.balance_views is not None:
+    config.balance_views = args.balance_views
+if args.stratify_split is not None:
+    config.stratify_split = args.stratify_split
+if args.val_select_metric is not None:
+    config.val_select_metric = args.val_select_metric
+if args.view_column is not None:
+    config.view_column = args.view_column
 if args.input_size is not None:
     parts = [int(v) for v in str(args.input_size).lower().replace('x', ',').split(',') if v.strip()]
     if len(parts) == 1:
@@ -328,13 +349,22 @@ def prepare_dataloader(dataset: torch.utils.data.Dataset, batch_size: int, to_be
         # augment latency so the GPU finds a batch ready when it finishes a step. Only valid when nw>0.
         loader_kwargs['prefetch_factor'] = args.prefetch_factor
     if to_be_distributed:
+        if is_train and getattr(config, 'balance_views', False):
+            print('[sampler] balance_views is not supported under DDP; falling back to '
+                  'DistributedSampler (plain shuffle).')
         return torch.utils.data.DataLoader(
             shuffle=False, sampler=DistributedSampler(dataset), **loader_kwargs
         )
-    else:
-        return torch.utils.data.DataLoader(
-            shuffle=is_train, sampler=None, **loader_kwargs
-        )
+    # Per-view balanced sampling (train only, non-DDP): draw every view equally often so a large
+    # view (e.g. interior gold) does not dominate the shared encoder. Sample weight = 1/count[view].
+    if is_train and getattr(config, 'balance_views', False) and len(getattr(dataset, 'domain_counts', {})) > 1:
+        counts = dataset.domain_counts
+        weights = torch.as_tensor([1.0 / counts[d] for d in dataset.domains], dtype=torch.double)
+        sampler = torch.utils.data.WeightedRandomSampler(weights, num_samples=len(dataset), replacement=True)
+        print('[sampler] balanced over {} views: {}'.format(
+            len(counts), ', '.join('{}={}'.format(k, v) for k, v in sorted(counts.items()))))
+        return torch.utils.data.DataLoader(shuffle=False, sampler=sampler, **loader_kwargs)
+    return torch.utils.data.DataLoader(shuffle=is_train, sampler=None, **loader_kwargs)
 
 
 def _resolve_csv(name):
@@ -597,6 +627,11 @@ class Trainer:
         val_device = next(model.parameters()).device
         sample_idx = 0
         agg = {'iou': 0.0, 'f1': 0.0, 'mae': 0.0, 'contour_miou': 0.0, 'loss': 0.0, 'count': 0}
+        # Per-view (multi-domain) metric breakdown. Only computed when the val set spans >1 view,
+        # so single-domain runs pay nothing and behave exactly as before.
+        label_to_domain = getattr(self.val_loader.dataset, 'label_to_domain', {})
+        multi_view = len(getattr(self.val_loader.dataset, 'domain_counts', {})) > 1
+        per_view = {}    # view -> {'iou','f1','mae','contour_miou','count'}
         first_batch_tb = None    # cache the first val batch's tensors for TB image panel
         for batch_idx, batch in enumerate(self.val_loader):
             if args.smoke_test and batch_idx >= args.smoke_test:
@@ -630,6 +665,15 @@ class Trainer:
             agg['contour_miou'] += m['contour_miou'] * bs
             agg['count'] += bs
 
+            # Per-view: metrics on single-sample slices, bucketed by the sample's view.
+            if multi_view:
+                for i in range(bs):
+                    dom = label_to_domain.get(label_paths[i], 'unknown')
+                    mi = _binary_metrics(preds_cpu[i:i+1], gts_cpu[i:i+1], contour_radius=args.contour_radius)
+                    d = per_view.setdefault(dom, {'iou': 0.0, 'f1': 0.0, 'mae': 0.0, 'contour_miou': 0.0, 'count': 0})
+                    d['iou'] += mi['iou']; d['f1'] += mi['f1']; d['mae'] += mi['mae']
+                    d['contour_miou'] += mi['contour_miou']; d['count'] += 1
+
             if first_batch_tb is None:
                 first_batch_tb = (inputs_denorm.clone(), preds_cpu.clone(), gts_cpu.clone())
 
@@ -646,12 +690,27 @@ class Trainer:
                 sample_idx += 1
 
         n = agg['count']
-        contour_miou = (agg['contour_miou'] / n) if n > 0 else None
+        contour_miou = (agg['contour_miou'] / n) if n > 0 else None    # micro (pooled over all samples)
+
+        # Per-view means + macro (unweighted mean of per-view Contour_mIoU). Macro treats every view
+        # equally regardless of how many samples it has — the right target when generalizing across
+        # domains. Only populated for multi-view val sets.
+        per_view_mean = {}
+        for dom, d in per_view.items():
+            c = d['count']
+            if c:
+                per_view_mean[dom] = {k: d[k] / c for k in ('iou', 'f1', 'mae', 'contour_miou')}
+        macro_contour_miou = (sum(v['contour_miou'] for v in per_view_mean.values()) / len(per_view_mean)
+                              if per_view_mean else None)
 
         # Always surface the val metrics in the log (needed for early stopping even with --logger none).
         if n > 0:
             logger.info('Val @ epoch {}: loss={:.4f}  IoU={:.4f}  F1={:.4f}  MAE={:.4f}  Contour_mIoU={:.4f}  (n={})'.format(
                 epoch, agg['loss'] / n, agg['iou'] / n, agg['f1'] / n, agg['mae'] / n, contour_miou, n))
+        if per_view_mean:
+            logger.info('Val @ epoch {} per-view Contour_mIoU: {} | macro={:.4f}'.format(
+                epoch, ', '.join('{}={:.4f} (n={})'.format(k, per_view_mean[k]['contour_miou'], per_view[k]['count'])
+                                 for k in sorted(per_view_mean)), macro_contour_miou))
 
         # TensorBoard: epoch-level val scalars + image panel.
         if self.exp_logger is not None and n > 0:
@@ -660,6 +719,13 @@ class Trainer:
             self.exp_logger.add_scalar('Val/F1', agg['f1'] / n, epoch, axis='epoch')
             self.exp_logger.add_scalar('Val/MAE', agg['mae'] / n, epoch, axis='epoch')
             self.exp_logger.add_scalar('Val/Contour_mIoU', contour_miou, epoch, axis='epoch')
+            if macro_contour_miou is not None:
+                self.exp_logger.add_scalar('Val/Contour_mIoU_macro', macro_contour_miou, epoch, axis='epoch')
+                for dom in sorted(per_view_mean):
+                    self.exp_logger.add_scalar('Val/Contour_mIoU/{}'.format(dom),
+                                               per_view_mean[dom]['contour_miou'], epoch, axis='epoch')
+                    self.exp_logger.add_scalar('Val/IoU/{}'.format(dom),
+                                               per_view_mean[dom]['iou'], epoch, axis='epoch')
             if first_batch_tb is not None:
                 img, pred, gt = first_batch_tb
                 n_show = min(4, img.shape[0])
@@ -671,6 +737,11 @@ class Trainer:
 
         if was_training:
             model.train()
+        # best.pth / early-stop selection metric: 'macro' (mean over views, for multi-domain
+        # generalization) when available, else 'micro' (pooled — the historical behaviour).
+        select = getattr(config, 'val_select_metric', 'micro')
+        if select == 'macro' and macro_contour_miou is not None:
+            return macro_contour_miou
         return contour_miou    # higher = better; used for early stopping in main()
 
     def _train_batch(self, batch):

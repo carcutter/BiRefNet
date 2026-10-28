@@ -1,1 +1,40 @@
 - [ ] Randomly drop the masks of the crops to make the model not rely too much on the masks
+
+## Experiments — shared encoder across the 4 views
+
+Views: **interior**, **interior details**, **exterior**, **exterior details**.
+Common protocol for every experiment below:
+- Same Swin-L BiRefNet base, 1024×1024 input, fp16, same train/val CSV split, with a `view` column.
+- Per-view balanced sampling in the joint arms, so no single view dominates the encoder.
+- Report per-view `Val/Contour_mIoU` (primary), IoU, F1 and MAE, plus a crop on window/glass regions
+  (that's where the label definitions conflict: glass is BG in interiors, FG in exteriors).
+- Also record params, export size and inference latency (one shared encoder vs four full models).
+- Each experiment gets its own `experiments/<name>/` folder and a MODELS.md entry for every trained model.
+
+- [ ] **E1 — Joint encoder + per-view decoders vs four full specialist models.**
+      Question: does a shared encoder with one decoder per view match or beat four
+      independently trained full models?
+  - [ ] Arm A (baseline): 4 full BiRefNet models, each trained end-to-end on its own view only.
+  - [ ] Arm B: 1 encoder trained jointly on all 4 views, then frozen; 4 decoders fine-tuned, one per view.
+  - [ ] If B loses on one view only, retry B with the last Swin stage unfrozen at a low LR
+        during the per-view stage before concluding.
+
+- [ ] **E2 — How the joint encoder is trained: single decoder then specialize, or multi-head from the start.**
+      Question: does it matter whether the joint encoder sees one shared decoder (conflicting labels
+      across views) or a separate decoder head per view while it is being trained?
+  - [ ] Arm B1: joint encoder + **single shared decoder** on all views → freeze encoder →
+        fine-tune 4 per-view decoders.
+  - [ ] Arm B2: joint encoder + **4 decoder heads trained simultaneously** (each loss only on its
+        own view's samples) → optionally a short per-view decoder fine-tune.
+  - [ ] Compare per-view metrics after specialization, and the frozen encoder's quality on its own
+        (fit an identical fresh decoder on each view and compare).
+
+- [ ] **E3 — Conditioning vector + single decoder vs per-view decoders.**
+      Question: can one decoder conditioned on the view (e.g. FiLM γ/β from a learned view
+      embedding) replace four separate decoders?
+  - [ ] Arm C: joint encoder + 1 decoder conditioned on a view id (decoder/squeeze FiLM),
+        trained on all views.
+  - [ ] Variant C-pred: the view is predicted from `x4` (aux classifier head) instead of given as
+        an input, so there's no extra ONNX input.
+  - [ ] Compare against the best of E1-B / E2-B1 / E2-B2 on per-view metrics, and report
+        params/latency (1 encoder + 1 decoder vs 1 encoder + 4 decoders).

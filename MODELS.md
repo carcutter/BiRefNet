@@ -139,6 +139,22 @@ encoder–UNet decoder; ImageNet-initialized encoder. Input **512×512**, fp32/b
 
 > Refiner max-batch (L40S, resnet34-UNet @512 fp32): ceiling 96 / recommended 86 (see memory).
 
+## Multi-domain (multi-view) models
+
+Branch `feat/multi-domain-segmentation` generalizes the finetune to one segmenter across all views
+(`interior`, `interior_details`, `exterior`, `exterior_details`, `interior_360`). See
+[`docs/MULTIDOMAIN.md`](docs/MULTIDOMAIN.md) for the data plan, training knobs and experiment matrix
+(E1/E2/E3). Phase-0 infrastructure (view column, per-view balanced sampling, stratified split,
+per-view/macro metrics, `tools/build_multidomain_csv.py`) is in place and default-off.
+
+Register every multi-domain model here with the shared column schema **plus a per-view result
+column**, noting the view mix in Data, the sampler (`balance_views`), split (`stratify_split`) and
+selection metric (`val_select_metric`), and any decoder-architecture change (E2/E3):
+
+| Export name | Trained | Encoder base | Data (views & mix) | Split | Sampler / select | bs · prec | Epochs | Result (macro Contour_mIoU; per-view) |
+|---|---|---|---|---|---|---|---|---|
+| _(none yet)_ | | | | | | | | |
+
 ## External / third-party
 
 - **`PDFNet`** (2026-06-25): third-party salient-object/segmentation network kept in the weights

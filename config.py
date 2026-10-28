@@ -171,6 +171,18 @@ class Config():
         self.letterbox_fg = False        # True => letterbox bars are FOREGROUND (random tb/lr, black/white)
         self.letterbox_prob = 0.3        # probability the letterbox aug fires (when 'letterbox' in methods)
         self.crop_frac_area = False      # runtime wheel/random crop: interpret crop frac as AREA (else per-side)
+
+        # --- Multi-domain (multi-view) training ---------------------------------------------
+        # Generalize the finetune from interior-only to any car image (interior / exterior /
+        # details / 360). All OFF by default => single-domain behaviour is byte-for-byte unchanged.
+        # A row's view comes from an explicit `view` CSV column, else is derived from the legacy
+        # `dataset` column (see view_mapping.py). Only these knobs change training behaviour:
+        self.view_column = 'view'        # CSV column holding the canonical view/domain label
+        self.view_from_dataset = True    # when `view` column absent, derive view from `dataset` col
+        self.balance_views = False       # WeightedRandomSampler so each view is drawn equally often
+        self.stratify_split = False      # hold out val_split PER view (else one global rng split)
+        self.val_select_metric = 'micro' # best.pth selection: 'micro' (pooled) or 'macro' (mean over views)
+
         self.optimizer = ['Adam', 'AdamW'][1]
         self.lr_decay_epochs = [1e5]    # Set to negative N to decay the lr in the last N-th epoch.
         self.lr_decay_rate = 0.5
