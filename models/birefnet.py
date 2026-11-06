@@ -142,6 +142,12 @@ class BiRefNet(
             view_ids = torch.zeros(B, dtype=torch.long, device=x.device)
         else:
             view_ids = view_ids.to(x.device).long()
+        uniq = view_ids.unique()
+        if uniq.numel() == 1:
+            # Single-view batch (e.g. view-homogeneous batches, or bs=1 validation): only that view's
+            # decoder is needed — identical output to the gather path at 1/N the decoder compute.
+            out = self.decoders[int(uniq.item())](features)
+            return [out, [class_preds]] if self.training else out
         outs_per_dec = [dec(features) for dec in self.decoders]   # each decoder sees the full batch
         out = self._gather_decoder_outputs(outs_per_dec, view_ids)
         if self.training:

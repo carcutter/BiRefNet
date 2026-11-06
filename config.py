@@ -182,6 +182,7 @@ class Config():
         self.balance_views = False       # WeightedRandomSampler so each view is drawn equally often
         self.stratify_split = False      # hold out val_split PER view (else one global rng split)
         self.val_select_metric = 'micro' # best.pth selection: 'micro' (pooled) or 'macro' (mean over views)
+        self.view_homogeneous_batches = False  # every train batch is one view (multi-decoder: 1 decoder/step)
 
         # --- Multi-decoder / multi-head architectures (pretraining-method experiments) ----------
         # Full encoder-decoder finetune with a per-view output stage. OFF by default ('single').

@@ -10,6 +10,13 @@ macro selection. See docs/PRETRAIN_METHODS.md; run via `run_pretrain_methods.sh`
 - [x] 3. 3 full decoders (`pretrain-method-decoders.yaml`)
 - [x] Compare best `Val/Contour_mIoU_macro` + per-view breakdown; record winners in MODELS.md.
 
+## Frozen-encoder comparison (stage 2) — RUNNING
+
+Which stage-1 encoder is best as a frozen feature extractor for 3 per-view decoders?
+See experiments/frozen-encoder-three-decoders/; run via `run_frozen_encoders.sh`.
+- [ ] general (control) · [ ] baseline · [ ] heads · [ ] decoders
+- [ ] Fill Findings + MODELS.md from `summarize.py`.
+
 ## Experiments — shared encoder across the 4 views
 
 Views: **interior**, **interior details**, **exterior**, **exterior details**.

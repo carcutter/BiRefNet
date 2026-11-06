@@ -212,6 +212,9 @@ def build_parser():
     p.add_argument('--multidecoder_views', default=None, type=str,
                    help='Comma-separated ordered view list for multidecoder routing, e.g. '
                         '"interior,interior_details,cubemap". Index = head/decoder index.')
+    p.add_argument('--view_homogeneous_batches', default=None, type=lambda x: str(x).lower() == 'true',
+                   help='True => each train batch holds a single view (balanced across views iff '
+                        'balance_views). With multidecoder_mode=decoders only that view\'s decoder runs.')
     p.add_argument('--start_epoch', default=None, type=int,
                    help='Force the starting epoch (overrides parsing epoch_N from the --resume '
                         'filename). Use when finetuning from a base checkpoint whose name has an epoch.')
@@ -251,6 +254,8 @@ if args.val_select_metric is not None:
     config.val_select_metric = args.val_select_metric
 if args.view_column is not None:
     config.view_column = args.view_column
+if args.view_homogeneous_batches is not None:
+    config.view_homogeneous_batches = args.view_homogeneous_batches
 if args.multidecoder_mode is not None:
     config.multidecoder_mode = args.multidecoder_mode
 if args.multidecoder_views is not None:
@@ -360,6 +365,44 @@ def _worker_init(worker_id):
         pass
 
 
+class ViewBatchSampler(torch.utils.data.Sampler):
+    """Yields single-view batches: each batch picks one view, then draws batch_size samples of that
+    view (walking a fresh shuffled permutation per view, refilled when exhausted). Views are picked
+    uniformly when balanced=True (every view equally often), else in proportion to their size.
+    With a multi-decoder model this means one decoder runs per step instead of all N."""
+
+    def __init__(self, domains, batch_size, balanced=True, seed=0):
+        self.batch_size = batch_size
+        self.balanced = balanced
+        self.seed = seed
+        self.epoch = 0
+        self.by_view = {}
+        for i, d in enumerate(domains):
+            self.by_view.setdefault(d, []).append(i)
+        self.views = sorted(self.by_view)
+        self.num_batches = len(domains) // batch_size
+
+    def __len__(self):
+        return self.num_batches
+
+    def __iter__(self):
+        g = torch.Generator().manual_seed(self.seed + self.epoch)
+        self.epoch += 1
+        sizes = torch.tensor([len(self.by_view[v]) for v in self.views], dtype=torch.double)
+        probs = torch.ones_like(sizes) if self.balanced else sizes
+        picks = torch.multinomial(probs / probs.sum(), self.num_batches, replacement=True, generator=g)
+        queues = {v: [] for v in self.views}
+        for p in picks.tolist():
+            v = self.views[p]
+            batch = []
+            while len(batch) < self.batch_size:
+                if not queues[v]:
+                    members = self.by_view[v]
+                    queues[v] = [members[j] for j in torch.randperm(len(members), generator=g).tolist()]
+                batch.append(queues[v].pop())
+            yield batch
+
+
 def prepare_dataloader(dataset: torch.utils.data.Dataset, batch_size: int, to_be_distributed=False, is_train=True):
     # Prepare dataloaders. Worker count tracks config.num_workers (capped at CPU cores) — NOT the
     # batch size, which would throttle small-batch / big-model runs (e.g. Swin-L @1024, bs=2) and
@@ -381,6 +424,16 @@ def prepare_dataloader(dataset: torch.utils.data.Dataset, batch_size: int, to_be
         return torch.utils.data.DataLoader(
             shuffle=False, sampler=DistributedSampler(dataset), **loader_kwargs
         )
+    # View-homogeneous batches (train only, non-DDP): every batch is a single view, so a
+    # multi-decoder model runs one decoder per step. Balanced across views iff balance_views.
+    if is_train and getattr(config, 'view_homogeneous_batches', False) and len(getattr(dataset, 'domain_counts', {})) > 1:
+        bsamp = ViewBatchSampler(dataset.domains, batch_size, balanced=getattr(config, 'balance_views', False),
+                                 seed=getattr(config, 'csv_split_seed', 42))
+        print('[sampler] view-homogeneous batches over {} views ({}): {}'.format(
+            len(bsamp.views), 'balanced' if bsamp.balanced else 'proportional',
+            ', '.join('{}={}'.format(v, len(bsamp.by_view[v])) for v in bsamp.views)))
+        kw = {k: v for k, v in loader_kwargs.items() if k not in ('batch_size', 'drop_last')}
+        return torch.utils.data.DataLoader(batch_sampler=bsamp, **kw)
     # Per-view balanced sampling (train only, non-DDP): draw every view equally often so a large
     # view (e.g. interior gold) does not dominate the shared encoder. Sample weight = 1/count[view].
     if is_train and getattr(config, 'balance_views', False) and len(getattr(dataset, 'domain_counts', {})) > 1:

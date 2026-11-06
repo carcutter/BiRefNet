@@ -173,6 +173,22 @@ single decoder at init.
 
 All three ran the full 40 epochs (best kept improving late; early stop never fired). **Verdict: 3× heads best on macro** (+0.0025 vs baseline, +0.0031 vs decoders) at baseline cost; 3 decoders learned fastest early (0.819 vs ~0.80 @ ep13) but finished level with baseline, and only wins on interior. Margins are small (~0.003) — single seed, so treat as weak evidence.
 
+### Frozen-encoder comparison (stage 2: which pretraining gives the best frozen encoder?)
+
+See [`experiments/frozen-encoder-three-decoders/`](experiments/frozen-encoder-three-decoders/README.md).
+Frozen Swin-L backbone (`freeze_bb`, 195.2M) + **3 per-view decoders** (interior / interior_details /
+cubemap, `multidecoder_mode: decoders`, 61.6M trainable incl. squeeze). Only the backbone differs per
+arm; squeeze + decoders start from the **stock general decoder cloned ×3** in every arm. Same 3-category
+data/split as stage 1, 1024² fp16 **bs 8**, **view-homogeneous balanced batches** (1 decoder per step),
+macro Contour_mIoU selection, ≤30 ep + early stop (patience 6). Default augs (no letterbox_fg).
+
+| Arm | Config | Frozen encoder | Result (macro; interior / interior_details / cubemap) |
+|---|---|---|---|
+| general (control) | `frozen-enc-general.yaml` | stock general Swin-L | _running_ |
+| baseline | `frozen-enc-baseline.yaml` | pretrain-method-baseline ep36 | _queued_ |
+| heads | `frozen-enc-heads.yaml` | pretrain-method-heads ep34 | _queued_ |
+| decoders | `frozen-enc-decoders.yaml` | pretrain-method-decoders ep37 | _queued_ |
+
 ## External / third-party
 
 - **`PDFNet`** (2026-06-25): third-party salient-object/segmentation network kept in the weights
