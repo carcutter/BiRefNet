@@ -167,9 +167,11 @@ single decoder at init.
 
 | Experiment | Config | Architecture | Params | Result (macro; per-view interior / interior_details / cubemap) |
 |---|---|---|---|---|
-| baseline | `pretrain-method-baseline.yaml` | 1 shared decoder + 1 head | 220.2M | _running_ |
-| 3× heads | `pretrain-method-heads.yaml` | shared decoder + 3× 1×1 output heads | 220.2M | _running_ |
-| 3 decoders | `pretrain-method-decoders.yaml` | shared encoder + 3 full decoders | 256.8M | _running_ |
+| baseline | `pretrain-method-baseline.yaml` | 1 shared decoder + 1 head | 220.2M | 0.8395 @ ep36; 0.8168 / 0.8403 / 0.8615 |
+| 3× heads | `pretrain-method-heads.yaml` | shared decoder + 3× 1×1 output heads | 220.2M | **0.8420 @ ep34** 🥇; 0.8189 / **0.8419** / **0.8651** |
+| 3 decoders | `pretrain-method-decoders.yaml` | shared encoder + 3 full decoders | 256.8M | 0.8389 @ ep37; **0.8218** / 0.8302 / 0.8647 |
+
+All three ran the full 40 epochs (best kept improving late; early stop never fired). **Verdict: 3× heads best on macro** (+0.0025 vs baseline, +0.0031 vs decoders) at baseline cost; 3 decoders learned fastest early (0.819 vs ~0.80 @ ep13) but finished level with baseline, and only wins on interior. Margins are small (~0.003) — single seed, so treat as weak evidence.
 
 ## External / third-party
 
