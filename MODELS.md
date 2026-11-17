@@ -184,10 +184,12 @@ macro Contour_mIoU selection, ≤30 ep + early stop (patience 6). Default augs (
 
 | Arm | Config | Frozen encoder | Result (macro; interior / interior_details / cubemap) |
 |---|---|---|---|
-| general (control) | `frozen-enc-general.yaml` | stock general Swin-L | _running_ |
-| baseline | `frozen-enc-baseline.yaml` | pretrain-method-baseline ep36 | _queued_ |
-| heads | `frozen-enc-heads.yaml` | pretrain-method-heads ep34 | _queued_ |
-| decoders | `frozen-enc-decoders.yaml` | pretrain-method-decoders ep37 | _queued_ |
+| general (control) | `frozen-enc-general.yaml` | stock general Swin-L | 0.8001 @ ep27; 0.7779 / 0.7769 / 0.8456 |
+| baseline | `frozen-enc-baseline.yaml` | pretrain-method-baseline ep36 | 0.8428 @ ep29; 0.8222 / 0.8428 / 0.8634 |
+| heads | `frozen-enc-heads.yaml` | pretrain-method-heads ep34 | **0.8445 @ ep26** 🥇; **0.8243 / 0.8433 / 0.8660** |
+| decoders | `frozen-enc-decoders.yaml` | pretrain-method-decoders ep37 | 0.8361 @ ep16 (early stop ep22); 0.8194 / 0.8256 / 0.8633 |
+
+**Verdict:** pretraining matters (+0.036–0.044 macro over the stock encoder); heads-pretrained encoder best but only +0.0017 over baseline (single seed); decoders-pretrained encoder weakest. Checkpoints: `runs/frozen-enc-<arm>/best.pth`.
 
 ## External / third-party
 

@@ -58,7 +58,33 @@ uv run python experiments/frozen-encoder-three-decoders/summarize.py   # -> resu
 
 ## Findings
 
-_Running (launched 2026-11-06)._ Filled in when the arms finish.
+**2026-11-17 — all four arms finished** (runs 2026-11-06 → 2026-11-10). Best-epoch Contour_mIoU,
+sorted by macro (the selection metric):
+
+| frozen encoder | **macro** | interior | interior_details | cubemap | best ep | epochs run |
+|---|---|---|---|---|---|---|
+| **heads** (3× 1×1 heads pretraining) | **0.8445** | **0.8243** | **0.8433** | **0.8660** | 26 | 30 |
+| baseline (1-decoder pretraining) | 0.8428 | 0.8222 | 0.8428 | 0.8634 | 29 | 30 |
+| decoders (3-decoder pretraining) | 0.8361 | 0.8194 | 0.8256 | 0.8633 | 16 | 22 (early stop) |
+| general (control, no pretraining) | 0.8001 | 0.7779 | 0.7769 | 0.8456 | 27 | 30 |
+
+1. **Multi-domain pretraining clearly helps.** Every pretrained encoder beats the stock general
+   encoder by +0.036 to +0.044 macro, with the biggest gains on interior (+0.046) and
+   interior_details (+0.066) and a smaller one on cubemap (+0.020). This is the one large, robust
+   effect here. Caveat from Method: the pretrained encoders already trained on this split.
+2. **The heads-pretrained encoder is best, but only marginally over baseline:** +0.0017 macro, and it
+   leads on all three views. That gap is within what a single seed can produce, so heads ≈ baseline
+   as a frozen backbone; heads is the safer pick since it also won stage 1 (0.8420 vs 0.8395).
+3. **The decoders-pretrained encoder is clearly the weakest pretrained one** (−0.008 vs heads,
+   mostly interior_details −0.018) and plateaued early (best ep 16, stopped at 22). A plausible reading:
+   with three private decoders during pretraining, each view's specifics were absorbed by its own
+   decoder, so the shared encoder was pushed less toward features that serve all views.
+4. **Frozen heads encoder + 3 decoders (0.8445) slightly beats the stage-1 end-to-end heads model
+   (0.8420)** — so a shared frozen encoder with per-view decoders costs nothing in quality here, which
+   supports the shared-encoder deployment pattern.
+
+**Recommendation:** use the `pretrain-method-heads` encoder as the frozen shared backbone. If the
+heads-vs-baseline call matters, re-run those two arms with 1–2 more seeds before treating it as settled.
 
 ## Result artifact
 

@@ -1,1 +1,5 @@
 encoder,macro,interior,interior_details,cubemap,best_epoch,epochs_run,done
+general,0.8001,0.7779,0.7769,0.8456,27,30,True
+baseline,0.8428,0.8222,0.8428,0.8634,29,30,True
+heads,0.8445,0.8243,0.8433,0.866,26,30,True
+decoders,0.8361,0.8194,0.8256,0.8633,16,22,True
