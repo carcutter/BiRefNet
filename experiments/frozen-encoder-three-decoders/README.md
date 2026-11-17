@@ -86,6 +86,32 @@ sorted by macro (the selection metric):
 **Recommendation:** use the `pretrain-method-heads` encoder as the frozen shared backbone. If the
 heads-vs-baseline call matters, re-run those two arms with 1–2 more seeds before treating it as settled.
 
+**2026-11-17 — follow-up: frozen heads encoder + 3 decoders vs the original heads model, per view.**
+Both best checkpoints re-run over the same 1,477 val images with the training validation path
+(`tools/eval_views.py`, reproduces the logged numbers: 0.8419 / 0.8445), then compared image by image
+(`compare_paired.py`, 10k-sample bootstrap 95% CI over images). A = stage-1 heads model (encoder +
+shared decoder + 3× 1×1 heads, end-to-end); B = frozen heads encoder + 3 per-view decoders.
+
+| view | A original heads | B frozen enc + 3 dec | B − A [95% CI] | B better / A better / tie |
+|---|---|---|---|---|
+| interior (833) | 0.8189 | **0.8243** | **+0.0054 [+0.0038, +0.0071]** | 536 / 295 / 2 |
+| interior_details (536) | 0.8419 | 0.8433 | +0.0013 [−0.0074, +0.0101] | 91 / 111 / 334 |
+| cubemap (108) | 0.8650 | 0.8660 | +0.0010 [−0.0021, +0.0043] | 36 / 47 / 25 |
+| **macro** | 0.8420 | 0.8445 | +0.0026 [−0.0006, +0.0057] | — |
+
+- **Only interior improves significantly**: +0.0054, and B is better on 64% of interior images.
+- **interior_details and cubemap: no detectable difference** (CIs straddle 0; A is actually better on
+  more images in both, B's mean edge comes from a few larger wins).
+- **Macro gain (+0.0026) is not significant** on this val set. Region metrics are identical
+  (IoU ≈ 0.9955, F1 ≈ 0.9976, MAE ≈ 0.0038 for both; differences ≤ 3e-4).
+- 310/536 interior_details and 24/108 cubemap images score a perfect 1.0 for both models (GT with
+  essentially no boundary to score), so their effective sample sizes are ~226 and ~84.
+- Same inference compute (encoder + one decoder per image); B stores 37M more parameters.
+- Caveats: the CIs cover which images are in val, not training-seed variance; both checkpoints were
+  selected on this same val set (equal optimistic bias).
+
+Raw per-image results: [`eval/`](eval/); paired table: [`paired_heads_vs_frozen3dec.csv`](paired_heads_vs_frozen3dec.csv).
+
 ## Result artifact
 
 - [`results.csv`](results.csv) — per arm: macro + per-view Contour_mIoU at the best epoch,
