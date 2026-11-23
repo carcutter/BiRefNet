@@ -13,11 +13,11 @@
 # Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
 
 # ---- Base init ----
-# Stock general BiRefNet Swin-L. weights/BiRefNet-general-resolution_512x512-fp16-epoch_216.pth was
-# removed from disk (2026-11-23); enc-general.pth is an exact tensor copy of it (built by
-# tools/merge_encoder_ckpt.py with that file as both --encoder and --rest; 754 tensors, loads strict).
-resume: runs/frozen-enc/enc-general.pth
-start_epoch: 1
+# Official public DIS-pretrained BiRefNet Swin-L (the base of the coarse model lineage). 754 tensors,
+# loads strict; the 4 heads are cloned from its output conv. (A first launch from the stock general
+# checkpoint was stopped at epoch 1 on 2026-11-23: runs/broad-pretrain-heads_aborted-general-init.)
+resume: weights/BiRefNet-DIS-epoch_590.pth
+start_epoch: 1                 # the resume name has 'epoch_590'; fresh finetune from epoch 1
 
 # ---- Training loop ----
 epochs: 28

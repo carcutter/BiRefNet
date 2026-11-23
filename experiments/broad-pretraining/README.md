@@ -39,14 +39,17 @@ superset with a clean held-out test split, which is the usual meaning of "pretra
   "more data" isn't confounded with "more training"); relaxed-loss phase = last 14 epochs (same
   half-and-half shape as before). bs 2, 1024², fp16, balanced per-view sampling, macro selection,
   early stop patience 8.
-- **Init:** stock general BiRefNet Swin-L (`runs/frozen-enc/enc-general.pth`, an exact tensor copy
-  of the removed `weights/BiRefNet-general-resolution_512x512-fp16-epoch_216.pth`).
+- **Init:** the public DIS-pretrained BiRefNet Swin-L, `weights/BiRefNet-DIS-epoch_590.pth` (the base
+  of the coarse model lineage). NOTE: the previous heads encoder was pretrained from the stock
+  *general* checkpoint, so init is one more difference between the two encoders being compared.
+  (A first launch from the general checkpoint was stopped at epoch 1 on 2026-11-23 at the user's
+  request; its logs are in `runs/broad-pretrain-heads_aborted-general-init/`.)
 
 **Stage 2 (next):** frozen encoder + 3 per-view decoders on interior / interior_details / cubemap,
 for both this encoder and the previous heads encoder, scored on the untouched test split.
 
 **Confounds to keep in mind:** this run changes data *and* augmentations *and* adds a head at once,
-so a gain answers "is the new recipe better", not "which change helped". Balanced sampling over 4
+so a gain answers "is the new recipe better" (and the init also differs, DIS-590 vs general), not "which change helped". Balanced sampling over 4
 views oversamples the small views (cubemap 810 images ≈ 5.8× per epoch, exterior_details ≈ 4.4×).
 
 ```bash

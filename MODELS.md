@@ -203,7 +203,7 @@ macro Contour_mIoU selection, ≤30 ep + early stop (patience 6). Default augs (
 ### Broad encoder pretraining (heads mode, more data)
 
 See [`experiments/broad-pretraining/`](experiments/broad-pretraining/README.md). Stage-1 heads recipe
-(full finetune from the stock general Swin-L, 1024² fp16 bs 2, balanced per-view sampling, macro
+(full finetune from **BiRefNet-DIS-epoch_590** (public DIS Swin-L), 1024² fp16 bs 2, balanced per-view sampling, macro
 selection) on **`data/interior_segmentation/pretraining.csv`**: 18,668 train / 982 val — interior
 11,783 (8 gold folders + 135 equirect panos) · interior_details 5,008 · exterior_details 1,067 ·
 cubemap 810. **4 heads** (interior / interior_details / exterior_details / cubemap). Augs: default
