@@ -200,6 +200,20 @@ macro Contour_mIoU selection, ≤30 ep + early stop (patience 6). Default augs (
 
 **Verdict:** pretraining matters (+0.036–0.044 macro over the stock encoder); heads-pretrained encoder best but only +0.0017 over baseline (single seed); decoders-pretrained encoder weakest. Checkpoints: `runs/frozen-enc-<arm>/best.pth`.
 
+### Broad encoder pretraining (heads mode, more data)
+
+See [`experiments/broad-pretraining/`](experiments/broad-pretraining/README.md). Stage-1 heads recipe
+(full finetune from the stock general Swin-L, 1024² fp16 bs 2, balanced per-view sampling, macro
+selection) on **`data/interior_segmentation/pretraining.csv`**: 18,668 train / 982 val — interior
+11,783 (8 gold folders + 135 equirect panos) · interior_details 5,008 · exterior_details 1,067 ·
+cubemap 810. **4 heads** (interior / interior_details / exterior_details / cubemap). Augs: default
+set **+ aspect (p .3, 0.5–2.0) + jpeg (p .5, q 70–95)**. 28 ep (step-matched to the 40-ep heads run),
+relaxed-loss phase last 14 ep, early stop patience 8.
+
+| Model | Config | Result (macro; per-view on stage-1 val) |
+|---|---|---|
+| broad-pretrain-heads | `broad-pretrain-heads.yaml` | _running_ |
+
 ## External / third-party
 
 - **`PDFNet`** (2026-06-25): third-party salient-object/segmentation network kept in the weights

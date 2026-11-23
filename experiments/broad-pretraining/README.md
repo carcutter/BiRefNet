@@ -1,0 +1,64 @@
+# Broad encoder pretraining (heads mode on more data)
+
+## Question
+
+Does stage-1 encoder pretraining on a **broader, larger** set — all 8 gold interior folders, all
+details, exterior wheel/rim crops, cubemap faces and equirect panoramas, with aspect-ratio and JPEG
+augmentations — give a better shared encoder than the heads encoder pretrained only on the
+3-category set (interior / interior_details / cubemap, 13,280 images)?
+
+## Context
+
+Stage 1 ([`docs/PRETRAIN_METHODS.md`](../../docs/PRETRAIN_METHODS.md)) picked **heads** as the best
+pretraining method; stage 2 ([`../frozen-encoder-three-decoders/`](../frozen-encoder-three-decoders/README.md))
+confirmed its encoder is the best frozen backbone (0.8445 macro) and that multi-domain pretraining
+beats the stock encoder by ~0.04. But both stages trained on the **same** 13,280 images and used the
+same val set, so the stage-1 encoder had already fit the stage-2 data. This experiment pretrains on a
+superset with a clean held-out test split, which is the usual meaning of "pretraining".
+
+## Method
+
+**Stage 1 (this run): `configs/broad-pretrain-heads.yaml`** — the winning heads recipe, changed only in:
+- **Data:** `data/interior_segmentation/pretraining.csv` (built by `tools/build_broad_pretrain_csv.py`):
+  the train split of every source; `split` marks stage-1 train / val (val only picks the checkpoint).
+
+  | view (head) | sources | stage-1 train | stage-1 val |
+  |---|---|---|---|
+  | interior | gold, 8 folders (kw2622 dupes of kw2618 removed) + equirect panoramas 135/7 | 11,783 | 620 |
+  | interior_details | details/old_dataset, kw2628 closeups, kw2624 refinement | 5,008 | 264 |
+  | exterior_details | details/cropped_exterior_images (wheel/rim crops) | 1,067 | 56 |
+  | cubemap | interior_360 cube faces (not-backgrounded) | 810 | 42 |
+  | **total** | | **18,668** | **982** |
+
+  Left out: `details/exterior_originals` (by choice), `exterior_details/` (no masks). 360 is split by
+  panorama everywhere (an equirect and its 6 faces share a side). The sources' **test** splits (3,925
+  images: `experiments/broad-pretraining/data/broad_pretrain_test.csv`) are never used in stage 1.
+- **4 heads** (interior / interior_details / exterior_details / cubemap) instead of 3.
+- **Augmentations:** default set + `aspect` (p 0.3, crop ratio 0.5–2.0) + `jpeg` (p 0.5, q 70–95).
+- **Schedule:** 28 epochs × 9,334 steps = 261k steps ≈ the previous run's 266k (step-matched, so
+  "more data" isn't confounded with "more training"); relaxed-loss phase = last 14 epochs (same
+  half-and-half shape as before). bs 2, 1024², fp16, balanced per-view sampling, macro selection,
+  early stop patience 8.
+- **Init:** stock general BiRefNet Swin-L (`runs/frozen-enc/enc-general.pth`, an exact tensor copy
+  of the removed `weights/BiRefNet-general-resolution_512x512-fp16-epoch_216.pth`).
+
+**Stage 2 (next):** frozen encoder + 3 per-view decoders on interior / interior_details / cubemap,
+for both this encoder and the previous heads encoder, scored on the untouched test split.
+
+**Confounds to keep in mind:** this run changes data *and* augmentations *and* adds a head at once,
+so a gain answers "is the new recipe better", not "which change helped". Balanced sampling over 4
+views oversamples the small views (cubemap 810 images ≈ 5.8× per epoch, exterior_details ≈ 4.4×).
+
+```bash
+uv run python tools/build_broad_pretrain_csv.py          # regenerate pretraining.csv + broad CSVs
+uv run python train.py --config configs/broad-pretrain-heads.yaml
+```
+
+## Findings
+
+_Stage 1 launched 2026-11-23._
+
+## Result artifact
+
+- Training log: `runs/broad-pretrain-heads.console.log`; checkpoint `runs/broad-pretrain-heads/best.pth`
+  (gitignored). Results table added here when stage 2 is done.

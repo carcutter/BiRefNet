@@ -38,7 +38,8 @@ class_labels_TR_sorted = _class_labels_TR_sorted.split(', ')
 
 class MyData(data.Dataset):
     def __init__(self, datasets, data_size, is_train=True, csv_path=None, csv_image_root=None,
-                 max_samples=0, val_split=0.0, csv_split_seed=42, window_blob_loss=False):
+                 max_samples=0, val_split=0.0, csv_split_seed=42, window_blob_loss=False,
+                 split_value=None):
         # data_size is None when using dynamic_size or data_size is manually set to None (for inference in the original size).
         # csv_path: if set, load (image_path, mask_path) pairs from a CSV with those columns.
         #           Paths inside the CSV resolve against csv_image_root (defaults to the CSV's
@@ -106,6 +107,10 @@ class MyData(data.Dataset):
                     img_rel = (row.get('image_path') or row.get('image') or '').strip()
                     msk_rel = (row.get('mask_path') or row.get('mask') or '').strip()
                     if not img_rel or not msk_rel:
+                        continue
+                    # Optional row filter on the CSV's `split` column (e.g. pretraining.csv marks
+                    # stage-1 train/val in one file): keep only rows whose split == split_value.
+                    if split_value and (row.get('split') or '').strip() != split_value:
                         continue
                     view = view_for_row(row, image_path=img_rel, view_column=_view_col,
                                         derive=_view_derive, default=DEFAULT_VIEW)

@@ -225,6 +225,14 @@ def build_parser():
     p.add_argument('--view_homogeneous_batches', default=None, type=lambda x: str(x).lower() == 'true',
                    help='True => each train batch holds a single view (balanced across views iff '
                         'balance_views). With multidecoder_mode=decoders only that view\'s decoder runs.')
+    p.add_argument('--train_split_value', default=None, type=str,
+                   help="Keep only train_csv rows whose `split` column equals this (e.g. 'train' for "
+                        "pretraining.csv, which marks stage-1 train/val in one file).")
+    p.add_argument('--val_split_value', default=None, type=str,
+                   help="Keep only val_csv rows whose `split` column equals this (e.g. 'val').")
+    p.add_argument('--finetune_last_epochs', default=None, type=int,
+                   help='Override config.finetune_last_epochs (negative N: relaxed loss — BCE off, '
+                        'IoU/MAE decaying — for the last N epochs). General task default -20.')
     p.add_argument('--start_epoch', default=None, type=int,
                    help='Force the starting epoch (overrides parsing epoch_N from the --resume '
                         'filename). Use when finetuning from a base checkpoint whose name has an epoch.')
@@ -270,6 +278,12 @@ if args.jpeg_prob is not None:
     config.jpeg_prob = args.jpeg_prob
 if args.jpeg_quality is not None:
     config.jpeg_quality = _pair(args.jpeg_quality, int)
+if args.train_split_value is not None:
+    config.train_split_value = args.train_split_value
+if args.val_split_value is not None:
+    config.val_split_value = args.val_split_value
+if args.finetune_last_epochs is not None:
+    config.finetune_last_epochs = args.finetune_last_epochs
 if args.balance_views is not None:
     config.balance_views = args.balance_views
 if args.stratify_split is not None:
@@ -505,8 +519,10 @@ def init_data_loaders(to_be_distributed):
                 csv_path=train_csv,
                 csv_image_root=config.csv_image_root,
                 window_blob_loss=args.window_blob_loss,
+                split_value=config.train_split_value or None,
             )
-            train_source_str = train_csv
+            train_source_str = train_csv + (' [split={}]'.format(config.train_split_value)
+                                             if config.train_split_value else '')
         train_loader = prepare_dataloader(train_dataset, config.batch_size, to_be_distributed=to_be_distributed, is_train=True)
         print(len(train_loader), "batches of train dataloader from {} have been created.".format(train_source_str))
 
@@ -533,8 +549,10 @@ def init_data_loaders(to_be_distributed):
                     csv_path=val_csv,
                     csv_image_root=config.csv_image_root,
                     max_samples=config.val_num_samples,
+                    split_value=config.val_split_value or None,
                 )
-                val_source_str = val_csv
+                val_source_str = val_csv + (' [split={}]'.format(config.val_split_value)
+                                            if config.val_split_value else '')
             else:
                 val_dataset = None
             if val_dataset is not None:

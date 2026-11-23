@@ -31,6 +31,8 @@ class Config():
         # When set, MyData reads this single CSV and produces train/val slices at
         # construction time. Takes precedence over train_csv/val_csv when val_split > 0.
         self.csv_index = ''             # e.g. 'index.csv' to use rng-based split
+        self.train_split_value = ''     # keep only train_csv rows with split==this (e.g. pretraining.csv)
+        self.val_split_value = ''       # keep only val_csv rows with split==this
         self.val_split = 0.2            # ignored unless csv_index is set
         self.csv_split_seed = 42        # rng seed for the 80/20 split
         self.val_every_n_epochs = 1     # 0 disables validation

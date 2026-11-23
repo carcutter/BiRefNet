@@ -1,0 +1,70 @@
+# Stage-1 encoder pretraining on the BROAD set — heads mode (the winning pretraining method, see
+# docs/PRETRAIN_METHODS.md + experiments/frozen-encoder-three-decoders). Same recipe as
+# pretrain-method-heads.yaml except: broad data (pretraining.csv), a 4th head (exterior_details),
+# the aspect + jpeg augmentations, and a step-matched schedule.
+#
+# Data: data/interior_segmentation/pretraining.csv (tools/build_broad_pretrain_csv.py) — train split
+# of every source only; `split` marks stage-1 train (18,668) / val (982, checkpoint selection only).
+#   interior 11,783/620 (gold 8 folders + 135/7 equirect panos) · interior_details 5,008/264 ·
+#   exterior_details 1,067/56 · cubemap 810/42 (360 held out by panorama).
+#   The source test splits (3,925) are NOT in this file — kept untouched for final evaluation.
+# Schedule: 28 epochs x 9,334 steps = 261k steps ~= the 266k of the 40-epoch heads run; the relaxed
+# loss phase (finetune_last_epochs) is the last 14 epochs, keeping its half-and-half shape.
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+# ---- Base init ----
+# Stock general BiRefNet Swin-L. weights/BiRefNet-general-resolution_512x512-fp16-epoch_216.pth was
+# removed from disk (2026-11-23); enc-general.pth is an exact tensor copy of it (built by
+# tools/merge_encoder_ckpt.py with that file as both --encoder and --rest; 754 tensors, loads strict).
+resume: runs/frozen-enc/enc-general.pth
+start_epoch: 1
+
+# ---- Training loop ----
+epochs: 28
+finetune_last_epochs: -14
+batch_size: 2                  # same as the heads run (full Swin-L @1024)
+ckpt_dir: runs/broad-pretrain-heads
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+# ---- Checkpointing / early stop ----
+save_step: 4
+save_last: 100
+early_stop_patience: 8
+early_stop_min_delta: 0.0
+
+# ---- Model ----
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: heads
+multidecoder_views: "interior,interior_details,exterior_details,cubemap"   # head index = position
+
+# ---- Dataset / split (one file, filtered by its split column) ----
+train_csv: data/interior_segmentation/pretraining.csv
+train_split_value: train
+val_csv: data/interior_segmentation/pretraining.csv
+val_split_value: val
+num_workers: 8
+
+# ---- Augmentations (default set + the two new robustness augs) ----
+preproc_methods: "flip,enhance,rotate,blur,crop,letterbox,aspect,jpeg"
+aspect_prob: 0.3
+aspect_range: [0.5, 2.0]
+aspect_min_area: 0.5
+jpeg_prob: 0.5
+jpeg_quality: [70, 95]
+
+# ---- Multi-domain training knobs ----
+balance_views: true            # each of the 4 views drawn equally often
+val_select_metric: macro       # best.pth = mean of per-view Contour_mIoU
+
+# ---- Experiment logging ----
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: broad-pretrain-heads
+wandb_entity: meero_rd
+
+# ---- Metrics ----
+contour_radius: 4
