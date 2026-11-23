@@ -15,6 +15,11 @@ split â€” the pano-level split of processed/interior_360_cube/{train,test}.csv â
 seen in training through one representation and tested through the other.
 
     uv run python tools/build_broad_pretrain_csv.py            # writes experiments/broad-pretraining/data/
+
+Also writes data/interior_segmentation/pretraining.csv: the STAGE-1 (encoder pretraining) set = every
+row of the train split, with `split` re-marked as stage-1 `train` or `val`. The val slice (default 5%
+per view, seed 42) is only for picking the stage-1 checkpoint; 360 rows are held out by PANORAMA
+(an equirect and its 6 cube faces stay together). The source test split is never in this file.
 """
 import argparse
 import csv
@@ -94,9 +99,36 @@ def check(rows):
         raise SystemExit('{} filename stems in both train and test'.format(len(tr & te)))
 
 
+def stage1_rows(rows, val_frac, seed):
+    """Train-split rows only, re-marked stage-1 train/val. Holdout per view; 360 grouped by pano."""
+    import random
+    rng = random.Random(seed)
+    train = [dict(r) for r in rows if r['split'] == 'train']
+    group = lambda r: (r['view'], _stem(r['image_path']).split('__cubemap')[0]
+                       if r['dataset'].startswith('interior_360') else r['image_path'])
+    by_view = {}
+    for r in train:
+        by_view.setdefault(r['view'], set()).add(group(r)[1])
+    # panoramas appear in two views (equirect -> interior, faces -> cubemap): hold them out jointly
+    panos = sorted({_stem(r['image_path']).split('__cubemap')[0] for r in train
+                    if r['dataset'].startswith('interior_360')})
+    val_panos = set(rng.sample(panos, max(1, round(len(panos) * val_frac))))
+    val_keys = set()
+    for v in sorted(by_view):
+        keys = sorted(k for k in by_view[v] if k not in set(panos))
+        val_keys.update(rng.sample(keys, round(len(keys) * val_frac)))
+    for r in train:
+        k = group(r)[1]
+        r['split'] = 'val' if (k in val_panos or k in val_keys) else 'train'
+    return train
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out_dir', default=os.path.join(ROOT, 'experiments/broad-pretraining/data'))
+    ap.add_argument('--pretraining_csv', default=os.path.join(ROOT, 'data/interior_segmentation/pretraining.csv'))
+    ap.add_argument('--stage1_val', type=float, default=0.05, help='stage-1 val fraction per view (checkpoint selection)')
+    ap.add_argument('--seed', type=int, default=42)
     args = ap.parse_args()
     rows = collect()
     check(rows)
@@ -120,6 +152,29 @@ def main():
     print('{:17s} {:6d} {:5d} {:6d}'.format('TOTAL', t['train'], t['test'], len(rows)))
     print('checks passed: all on disk, no duplicate paths, no panorama/stem on both sides of the split')
     print('-> ' + args.out_dir)
+
+    st1 = stage1_rows(rows, args.stage1_val, args.seed)
+    test_stems = {_stem(r['image_path']) for r in rows if r['split'] == 'test'}
+    assert not test_stems & {_stem(r['image_path']) for r in st1}, 'test rows leaked into pretraining.csv'
+    pano_side = {}
+    for r in st1:
+        if r['dataset'].startswith('interior_360'):
+            pano_side.setdefault(_stem(r['image_path']).split('__cubemap')[0], set()).add(r['split'])
+    assert all(len(v) == 1 for v in pano_side.values()), 'a panorama is split across stage-1 train/val'
+    with open(args.pretraining_csv, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(st1)
+    sc = Counter((r['view'], r['split']) for r in st1)
+    print('\nSTAGE-1 pretraining.csv (train split only; split = stage-1 train/val):')
+    print('{:17s} {:>6s} {:>5s} {:>6s}'.format('view', 'train', 'val', 'total'))
+    for v in ('interior', 'interior_details', 'exterior_details', 'cubemap'):
+        print('{:17s} {:6d} {:5d} {:6d}'.format(v, sc[(v, 'train')], sc[(v, 'val')], sc[(v, 'train')] + sc[(v, 'val')]))
+    t1 = Counter(r['split'] for r in st1)
+    print('{:17s} {:6d} {:5d} {:6d}'.format('TOTAL', t1['train'], t1['val'], len(st1)))
+    eq = Counter(r['split'] for r in st1 if r['dataset'] == 'interior_360_equirect')
+    print('  (equirect panoramas: {} train / {} val; their cube faces on the same side)'.format(eq['train'], eq['val']))
+    print('-> ' + args.pretraining_csv)
 
 
 if __name__ == '__main__':
