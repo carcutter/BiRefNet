@@ -104,17 +104,25 @@ def refine_foreground(image, mask, r=90, device='cuda'):
     return estimated_foreground
 
 
-def preproc(image, label, preproc_methods=['flip'], weight=None, letterbox_fg=False, letterbox_prob=0.3):
+def preproc(image, label, preproc_methods=['flip'], weight=None, letterbox_fg=False, letterbox_prob=0.3,
+            aspect_prob=0.3, aspect_range=(0.5, 2.0), aspect_min_area=0.5,
+            jpeg_prob=0.5, jpeg_quality=(70, 95)):
     # `weight` is an optional extra label-aligned PIL map (e.g. the window-blob loss-weight map).
     # It rides the same GEOMETRIC ops as the label (flip/crop/rotate) so it stays pixel-aligned;
     # the image-only ops (enhance/blur) leave it untouched. Returns (image, label) when weight is
     # None, else (image, label, weight) — so existing 2-arg callers are unaffected.
     # `letterbox_fg=True` swaps the standard (background-bar) letterbox for the FOREGROUND-bar
     # variant (random top/bottom OR left/right, black OR white bars, bars labelled foreground).
+    # 'aspect' (geometric) and 'jpeg' (image-only, applied LAST) are opt-in: see random_aspect /
+    # random_jpeg. Order: geometric ops, then photometric ops, then compression — the same order
+    # these things happen to a real photo before it reaches the model.
     if 'flip' in preproc_methods:
         image, label, weight = cv_random_flip(image, label, weight)
     if 'crop' in preproc_methods:
         image, label, weight = random_crop(image, label, weight)
+    if 'aspect' in preproc_methods:
+        image, label, weight = random_aspect(image, label, weight, prob=aspect_prob,
+                                             ratio_range=aspect_range, min_area=aspect_min_area)
     if 'rotate' in preproc_methods:
         image, label, weight = random_rotate(image, label, weight)
     if 'letterbox' in preproc_methods:
@@ -126,6 +134,8 @@ def preproc(image, label, preproc_methods=['flip'], weight=None, letterbox_fg=Fa
         image = color_enhance(image)
     if 'blur' in preproc_methods:
         image = random_blur(image)
+    if 'jpeg' in preproc_methods:
+        image = random_jpeg(image, prob=jpeg_prob, quality_range=jpeg_quality)
     if weight is None:
         return image, label
     return image, label, weight
@@ -282,3 +292,50 @@ def random_blur(image, prob=0.15, radius_range=(0.1, 0.5)):
         radius = random.uniform(*radius_range)
         image = image.filter(ImageFilter.GaussianBlur(radius=radius))
     return image
+
+
+def random_aspect(image, label, weight=None, prob=0.3, ratio_range=(0.5, 2.0), min_area=0.5):
+    """Aspect-ratio robustness. Every input is stretched to the square model size regardless of its
+    original aspect, so a photo with a different aspect than the training data reaches the model with
+    a different horizontal/vertical squash. This simulates that: with probability `prob`, take a
+    random-position crop whose width/height ratio r is drawn log-uniformly from `ratio_range`
+    (measured in the current, already-square-stretched pixels) and whose area is a random fraction in
+    [`min_area`, 1] of the frame, then stretch it back to the full frame size.
+
+    Effective source aspect = r x (original aspect): for a 4:3 photo, r=0.5 looks like a 2:3
+    portrait shot and r=2.0 like an ultra-wide 8:3 one; for 1:1 sources (cube faces, crops) it is r.
+    Geometric: image, label and weight share the box; bilinear for the image, nearest for maps.
+    """
+    if random.random() >= prob:
+        return image, label, weight
+    W, H = image.size
+    lo, hi = ratio_range
+    r = float(np.exp(random.uniform(np.log(lo), np.log(hi))))
+    area = random.uniform(min_area, 1.0)
+    cw, ch = np.sqrt(area * r) * W, np.sqrt(area / r) * H
+    s = min(1.0, W / cw, H / ch)                 # shrink (keeping r) if the box overflows the frame
+    cw, ch = max(1, int(round(cw * s))), max(1, int(round(ch * s)))
+    x0, y0 = random.randint(0, W - cw), random.randint(0, H - ch)
+    box = (x0, y0, x0 + cw, y0 + ch)
+    image = image.crop(box).resize((W, H), Image.BILINEAR)
+    label = label.crop(box).resize((W, H), Image.NEAREST)
+    if weight is not None:
+        weight = weight.crop(box).resize((W, H), Image.NEAREST)
+    return image, label, weight
+
+
+def random_jpeg(image, prob=0.5, quality_range=(70, 95)):
+    """JPEG-compression robustness (image only). With probability `prob`, re-encode the image as
+    JPEG at a random quality in `quality_range` (inclusive) and decode it back. Deployment inputs are
+    JPEG q90; here the compression is applied at the model resolution (after the resize), which is a
+    STRONGER artefact than compressing the full-res photo at q90 and then downsampling — so the
+    default range around/below 90 covers the deployment case conservatively.
+    """
+    if random.random() >= prob:
+        return image
+    q = random.randint(int(quality_range[0]), int(quality_range[1]))
+    arr = cv2.cvtColor(np.asarray(image.convert('RGB')), cv2.COLOR_RGB2BGR)
+    ok, buf = cv2.imencode('.jpg', arr, [int(cv2.IMWRITE_JPEG_QUALITY), q])
+    if not ok:
+        return image
+    return Image.fromarray(cv2.cvtColor(cv2.imdecode(buf, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB))

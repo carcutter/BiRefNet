@@ -47,6 +47,15 @@ architecture — see that section.)
   - `crop_frac_area=true` → the runtime wheel/random crop draws its size as a fraction of image
     **AREA** (e.g. 40–70% area) instead of per-side.
   - `preproc_methods` is now overridable per-run (drop/keep specific augs).
+- **2026-11-23 — two new opt-in augs** (off unless listed in `preproc_methods`; record per run):
+  - `aspect` — aspect-ratio robustness: with `aspect_prob` (default 0.3), crop a random box whose
+    width/height ratio is log-uniform in `aspect_range` (default 0.5–2.0, in model-input pixels) and
+    keeps ≥ `aspect_min_area` (0.5) of the frame, then stretch it back to square — the same squash a
+    differently-shaped photo gets from the standard stretch-resize. For a 4:3 source that spans
+    ~2:3 portrait to ~8:3 wide. Geometric (image+mask+weight share the box).
+  - `jpeg` — compression robustness: with `jpeg_prob` (default 0.5), re-encode the image at JPEG
+    quality uniform in `jpeg_quality` (default 70–95), image only, applied last. Applied after the
+    resize, so it is stronger than deployment's full-res q90-then-downsample (conservative cover).
 
 ---
 

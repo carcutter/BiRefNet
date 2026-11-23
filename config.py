@@ -171,6 +171,12 @@ class Config():
         self.letterbox_fg = False        # True => letterbox bars are FOREGROUND (random tb/lr, black/white)
         self.letterbox_prob = 0.3        # probability the letterbox aug fires (when 'letterbox' in methods)
         self.crop_frac_area = False      # runtime wheel/random crop: interpret crop frac as AREA (else per-side)
+        # Opt-in via 'aspect' / 'jpeg' in preproc_methods (see image_proc.random_aspect / random_jpeg):
+        self.aspect_prob = 0.3           # P(aspect-ratio crop+stretch); simulates other source aspect ratios
+        self.aspect_range = (0.5, 2.0)   # crop width/height ratio range (log-uniform), in model-input pixels
+        self.aspect_min_area = 0.5       # min fraction of the frame the aspect crop keeps
+        self.jpeg_prob = 0.5             # P(JPEG re-encode); deployment inputs are JPEG q90
+        self.jpeg_quality = (70, 95)     # JPEG quality range (inclusive), drawn uniformly
 
         # --- Multi-domain (multi-view) training ---------------------------------------------
         # Generalize the finetune from interior-only to any car image (interior / exterior /

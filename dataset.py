@@ -319,12 +319,17 @@ class MyData(data.Dataset):
                 image = Image.fromarray(array_foreground_background.astype(np.uint8))
             _lb_fg = getattr(config, 'letterbox_fg', False)
             _lb_p = getattr(config, 'letterbox_prob', 0.3)
+            _aug_kw = dict(letterbox_fg=_lb_fg, letterbox_prob=_lb_p,
+                           aspect_prob=getattr(config, 'aspect_prob', 0.3),
+                           aspect_range=tuple(getattr(config, 'aspect_range', (0.5, 2.0))),
+                           aspect_min_area=getattr(config, 'aspect_min_area', 0.5),
+                           jpeg_prob=getattr(config, 'jpeg_prob', 0.5),
+                           jpeg_quality=tuple(getattr(config, 'jpeg_quality', (70, 95))))
             if weight is None:
-                image, label = preproc(image, label, preproc_methods=config.preproc_methods,
-                                       letterbox_fg=_lb_fg, letterbox_prob=_lb_p)
+                image, label = preproc(image, label, preproc_methods=config.preproc_methods, **_aug_kw)
             else:
                 image, label, weight = preproc(image, label, preproc_methods=config.preproc_methods,
-                                               weight=weight, letterbox_fg=_lb_fg, letterbox_prob=_lb_p)
+                                               weight=weight, **_aug_kw)
         # else:
         #     if _label.shape[0] > 2048 or _label.shape[1] > 2048:
         #         _image = cv2.resize(_image, (2048, 2048), interpolation=cv2.INTER_LINEAR)

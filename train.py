@@ -193,6 +193,16 @@ def build_parser():
     p.add_argument('--crop_frac_area', default=None, type=lambda x: str(x).lower() == 'true',
                    help='True => the runtime wheel/random crop draws its size as a fraction of image '
                         'AREA (40-70%% => sqrt per side) instead of per-side. Needs wheel_boxes rows.')
+    p.add_argument('--aspect_prob', default=None, type=float,
+                   help="P of the 'aspect' aug (needs 'aspect' in preproc_methods). Default config 0.3.")
+    p.add_argument('--aspect_range', default=None, type=str,
+                   help="'lo,hi' crop width/height ratio range for the 'aspect' aug (default 0.5,2.0).")
+    p.add_argument('--aspect_min_area', default=None, type=float,
+                   help="Min kept area fraction for the 'aspect' aug (default 0.5).")
+    p.add_argument('--jpeg_prob', default=None, type=float,
+                   help="P of the 'jpeg' aug (needs 'jpeg' in preproc_methods). Default config 0.5.")
+    p.add_argument('--jpeg_quality', default=None, type=str,
+                   help="'lo,hi' JPEG quality range for the 'jpeg' aug (default 70,95).")
     # --- Multi-domain (multi-view) training ---
     p.add_argument('--balance_views', default=None, type=lambda x: str(x).lower() == 'true',
                    help='True => per-view WeightedRandomSampler on the train set so every view '
@@ -246,6 +256,20 @@ if args.letterbox_prob is not None:
     config.letterbox_prob = args.letterbox_prob
 if args.crop_frac_area is not None:
     config.crop_frac_area = args.crop_frac_area
+def _pair(v, cast=float):
+    if isinstance(v, (list, tuple)):
+        return tuple(cast(x) for x in v)
+    return tuple(cast(x) for x in str(v).replace(' ', '').split(','))
+if args.aspect_prob is not None:
+    config.aspect_prob = args.aspect_prob
+if args.aspect_range is not None:
+    config.aspect_range = _pair(args.aspect_range)
+if args.aspect_min_area is not None:
+    config.aspect_min_area = args.aspect_min_area
+if args.jpeg_prob is not None:
+    config.jpeg_prob = args.jpeg_prob
+if args.jpeg_quality is not None:
+    config.jpeg_quality = _pair(args.jpeg_quality, int)
 if args.balance_views is not None:
     config.balance_views = args.balance_views
 if args.stratify_split is not None:
