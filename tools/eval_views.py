@@ -7,7 +7,7 @@ head/decoder. Writes one row per image so two models can be compared PAIRED (sam
 
     uv run python tools/eval_views.py --checkpoint runs/frozen-enc-heads/best.pth \
         --mode decoders --views interior,interior_details,cubemap \
-        --val_csv data/interior_segmentation/pretrain_method_3cat_test.csv --out per_image.csv
+        --val_csv experiments/pretrain-methods/data/pretrain_method_3cat_test.csv --out per_image.csv
 
 The architecture env vars (BIREFNET_BB / BIREFNET_MD_*) must be set before config/model import,
 so this script sets them from its args first — one model per process.
@@ -24,6 +24,8 @@ def parse():
     ap.add_argument('--mode', default='single', choices=['single', 'heads', 'decoders'])
     ap.add_argument('--views', default='', help='ordered view list (head/decoder index = position)')
     ap.add_argument('--val_csv', required=True)
+    ap.add_argument('--split', default=None,
+                    help="keep only rows whose `split` column equals this (e.g. 'test' for finetuning.csv)")
     ap.add_argument('--bb', default='swin_v1_l')
     ap.add_argument('--contour_radius', type=int, default=4)
     ap.add_argument('--out', required=True)
@@ -57,7 +59,7 @@ def main():
     model = model.cuda().eval()
 
     ds = MyData(datasets=None, data_size=cfg.size, is_train=False, csv_path=args.val_csv,
-                csv_image_root=cfg.csv_image_root)
+                csv_image_root=cfg.csv_image_root, split_value=args.split)
     loader = torch.utils.data.DataLoader(ds, batch_size=1, shuffle=False, num_workers=8, pin_memory=True)
 
     rows = []

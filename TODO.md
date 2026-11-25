@@ -22,7 +22,7 @@ See experiments/frozen-encoder-three-decoders/; run via `run_frozen_encoders.sh`
 
 See experiments/broad-pretraining/. Heads mode on pretraining.csv (18,668 imgs, 4 heads, aspect+jpeg augs).
 - [x] Stage 1: `broad-pretrain-heads.yaml` (0.8183 @ ep27, stage-1 val)
-- [ ] Stage 2: frozen encoder + 3 decoders for this encoder AND the previous heads encoder, on the new splits
+- [ ] Stage 2 RUNNING: `run_stage2_broad.sh` (finetune3dec-broad, then finetune3dec-oldheads, then test eval)
 - [ ] Score both on the untouched test split (`broad_pretrain_test.csv`); fill Findings + MODELS.md
 
 ## Experiments — shared encoder across the 4 views

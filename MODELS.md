@@ -214,6 +214,20 @@ relaxed-loss phase last 14 ep, early stop patience 8.
 |---|---|---|
 | broad-pretrain-heads | `broad-pretrain-heads.yaml` | **0.8183 @ ep27** (ran all 28 ep; finished 2026-11-25); interior 0.7821 / interior_details 0.8229 / exterior_details 0.7842 / cubemap 0.8840 — stage-1 val (982 imgs), not comparable to earlier val sets; stage 2 pending |
 
+### Broad pretraining — stage 2 (frozen encoder + 3 per-view decoders)
+
+Old vs new heads encoder, each FROZEN under 3 decoders (interior / interior_details / cubemap; squeeze +
+decoders from the stock general decoder cloned ×3 in both arms). Data `data/interior_segmentation/finetuning.csv`
+(`tools/build_finetuning_csv.py`): train 17,601 / val 926 / **test 3,644** (never trained on). 1024² fp16
+bs 8, view-homogeneous balanced batches, augs default + aspect + jpeg, macro selection, ≤30 ep, patience 6.
+**Test leakage:** the old encoder pretrained on 1,812 of the 3,644 test images (different random split) —
+compare on the **clean** subset (`old_encoder_seen=no`: interior 1,086 · interior_details 734 · cubemap 12).
+
+| Arm | Config | Frozen encoder | Result (test macro; clean-test macro) |
+|---|---|---|---|
+| broad | `finetune3dec-broad.yaml` | broad-pretrain-heads ep27 (DIS-590 init) | _running_ |
+| oldheads | `finetune3dec-oldheads.yaml` | pretrain-method-heads ep34 (general init) | _queued_ |
+
 ## External / third-party
 
 - **`PDFNet`** (2026-06-25): third-party salient-object/segmentation network kept in the weights

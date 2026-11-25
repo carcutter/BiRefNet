@@ -1,0 +1,54 @@
+# Stage 2 of experiments/broad-pretraining, arm: oldheads
+# Frozen encoder: OLD heads encoder (pretrain-method-heads best.pth ep34, general init, 3-cat pretraining)
+# FROZEN backbone + 3 per-view decoders (interior / interior_details / cubemap). Squeeze block + the
+# 3 decoders start from the SAME weights in both arms (stock general decoder, cloned x3); only the
+# frozen backbone differs. Init built by tools/merge_encoder_ckpt.py.
+# Data: data/interior_segmentation/finetuning.csv (tools/build_finetuning_csv.py), split column:
+#   train 17,601 / val 926 (checkpoint selection) / test 3,644 (scored afterwards, never trained on).
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+resume: runs/frozen-enc/enc-heads.pth
+start_epoch: 1
+freeze_bb: true
+
+epochs: 30
+batch_size: 8
+ckpt_dir: runs/finetune3dec-oldheads
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+save_step: 5
+save_last: 100
+early_stop_patience: 6
+early_stop_min_delta: 0.0
+
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: decoders
+multidecoder_views: "interior,interior_details,cubemap"
+
+train_csv: data/interior_segmentation/finetuning.csv
+train_split_value: train
+val_csv: data/interior_segmentation/finetuning.csv
+val_split_value: val
+num_workers: 8
+
+preproc_methods: "flip,enhance,rotate,blur,crop,letterbox,aspect,jpeg"
+aspect_prob: 0.3
+aspect_range: [0.5, 2.0]
+aspect_min_area: 0.5
+jpeg_prob: 0.5
+jpeg_quality: [70, 95]
+
+balance_views: true
+view_homogeneous_batches: true
+val_select_metric: macro
+
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: finetune3dec-oldheads
+wandb_entity: meero_rd
+
+contour_radius: 4

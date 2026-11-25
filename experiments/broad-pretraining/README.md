@@ -45,8 +45,21 @@ superset with a clean held-out test split, which is the usual meaning of "pretra
   (A first launch from the general checkpoint was stopped at epoch 1 on 2026-11-23 at the user's
   request; its logs are in `runs/broad-pretrain-heads_aborted-general-init/`.)
 
-**Stage 2 (next):** frozen encoder + 3 per-view decoders on interior / interior_details / cubemap,
-for both this encoder and the previous heads encoder, scored on the untouched test split.
+**Stage 2:** `configs/finetune3dec-{broad,oldheads}.yaml`, run by `run_stage2_broad.sh`. Each encoder
+FROZEN under 3 per-view decoders (interior / interior_details / cubemap), squeeze + decoders starting
+from the same stock general decoder (cloned ×3) in both arms, so only the frozen backbone differs.
+Data `data/interior_segmentation/finetuning.csv` (`tools/build_finetuning_csv.py`): train 17,601 / val
+926 (checkpoint selection) / test 3,644. Same settings as the previous frozen-encoder experiment plus
+the aspect + jpeg augs (in both arms): bs 8, view-homogeneous balanced batches, macro selection, ≤30 ep,
+patience 6. Both best checkpoints are then scored on the test split with `tools/eval_views.py` and
+compared image by image (`stage2_report.py`, paired bootstrap CIs).
+
+**Test leakage (important):** the old encoder was pretrained on a *different random split*, so it
+trained on **1,812 of the 3,644 test images** (interior 1,529/2,615, interior_details 79/813, cubemap
+204/216 faces) and on 580 of the 926 val images. The new encoder trained on none of them. The fair
+comparison is the **clean** subset (`old_encoder_seen=no`): interior 1,086, interior_details 734,
+cubemap only 12 faces (2 panoramas) — so cubemap can't be compared fairly. Full-test numbers are
+reported too, but they favour the old encoder.
 
 **Confounds to keep in mind:** this run changes data *and* augmentations *and* adds a head at once,
 so a gain answers "is the new recipe better" (and the init also differs, DIS-590 vs general), not "which change helped". Balanced sampling over 4
