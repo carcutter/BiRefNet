@@ -18,10 +18,10 @@ See experiments/frozen-encoder-three-decoders/; run via `run_frozen_encoders.sh`
 - [x] Fill Findings + MODELS.md from `summarize.py`.
 - [ ] Optional: re-run heads + baseline arms with 1–2 extra seeds to settle the +0.0017 gap.
 
-## Broad encoder pretraining — RUNNING (stage 1)
+## Broad encoder pretraining — stage 1 done, stage 2 next
 
 See experiments/broad-pretraining/. Heads mode on pretraining.csv (18,668 imgs, 4 heads, aspect+jpeg augs).
-- [ ] Stage 1: `broad-pretrain-heads.yaml`
+- [x] Stage 1: `broad-pretrain-heads.yaml` (0.8183 @ ep27, stage-1 val)
 - [ ] Stage 2: frozen encoder + 3 decoders for this encoder AND the previous heads encoder, on the new splits
 - [ ] Score both on the untouched test split (`broad_pretrain_test.csv`); fill Findings + MODELS.md
 

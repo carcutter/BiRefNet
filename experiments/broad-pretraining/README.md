@@ -59,7 +59,11 @@ uv run python train.py --config configs/broad-pretrain-heads.yaml
 
 ## Findings
 
-_Stage 1 launched 2026-11-23._
+**2026-11-25 — stage 1 done.** Ran all 28 epochs (from DIS-590). Best `best.pth` at **epoch 27:
+macro 0.8183** on the stage-1 val slice — interior 0.7821, interior_details 0.8229,
+exterior_details 0.7842, cubemap 0.8840. Scores rose through the relaxed-loss phase (ep 13: 0.7931 →
+ep 27: 0.8183). These are on the 982-image stage-1 val set (new gold folders + exterior_details),
+so they are **not** comparable to the 0.84 of earlier runs; the comparison is stage 2 on the test split.
 
 ## Result artifact
 

@@ -212,7 +212,7 @@ relaxed-loss phase last 14 ep, early stop patience 8.
 
 | Model | Config | Result (macro; per-view on stage-1 val) |
 |---|---|---|
-| broad-pretrain-heads | `broad-pretrain-heads.yaml` | _running_ |
+| broad-pretrain-heads | `broad-pretrain-heads.yaml` | **0.8183 @ ep27** (ran all 28 ep; finished 2026-11-25); interior 0.7821 / interior_details 0.8229 / exterior_details 0.7842 / cubemap 0.8840 — stage-1 val (982 imgs), not comparable to earlier val sets; stage 2 pending |
 
 ## External / third-party
 
