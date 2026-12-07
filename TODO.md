@@ -25,6 +25,13 @@ See experiments/broad-pretraining/. Heads mode on pretraining.csv (18,668 imgs, 
 - [ ] Stage 2 RUNNING: `run_stage2_broad.sh` (finetune3dec-broad, then finetune3dec-oldheads, then test eval)
 - [ ] Score both on the untouched test split (`broad_pretrain_test.csv`); fill Findings + MODELS.md
 
+## Controlled "more data" pretraining — RUNNING
+
+See experiments/controlled-data-pretraining/; `run_ctrl_pretraining.sh` (stage 1 A, B → stage 2 A, B → test eval).
+- [ ] Stage 1 A (old data) · [ ] Stage 1 B (more data)
+- [ ] Stage 2 A · [ ] Stage 2 B
+- [ ] Test report (results_test.csv); fill Findings + MODELS.md
+
 ## Experiments — shared encoder across the 4 views
 
 Views: **interior**, **interior details**, **exterior**, **exterior details**.

@@ -1,0 +1,48 @@
+# Controlled "more data" pretraining, STAGE 2, arm A: the ctrl-pretrain-A encoder FROZEN under
+# 3 per-view decoders (interior / interior_details / cubemap). Squeeze + decoders start from the stock
+# general decoder (cloned x3) in both arms, so only the frozen backbone differs. Same data for both arms:
+# data/interior_segmentation/finetuning.csv (train 17,601 / val 926 / test 3,644; test unseen by both
+# encoders). Augs default + jpeg (same as stage 1). Init built by tools/merge_encoder_ckpt.py.
+
+resume: runs/frozen-enc/enc-ctrl-A.pth
+start_epoch: 1
+freeze_bb: true
+
+epochs: 30
+batch_size: 8
+ckpt_dir: runs/ctrl-finetune-A
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+save_step: 5
+save_last: 100
+early_stop_patience: 6
+early_stop_min_delta: 0.0
+
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: decoders
+multidecoder_views: "interior,interior_details,cubemap"
+
+train_csv: data/interior_segmentation/finetuning.csv
+train_split_value: train
+val_csv: data/interior_segmentation/finetuning.csv
+val_split_value: val
+num_workers: 8
+
+preproc_methods: "flip,enhance,rotate,blur,crop,letterbox,jpeg"
+jpeg_prob: 0.5
+jpeg_quality: [70, 95]
+
+balance_views: true
+view_homogeneous_batches: true
+val_select_metric: macro
+
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: ctrl-finetune-A
+wandb_entity: meero_rd
+
+contour_radius: 4

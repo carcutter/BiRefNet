@@ -1,0 +1,47 @@
+# Controlled "more data" pretraining (experiments/controlled-data-pretraining), STAGE 1, arm B.
+# Data: MORE data: 17,601 train (interior 11,783 = all 8 gold folders + 135 equirect panoramas); interior_details 5,008 and cubemap 810 identical in both arms. Shared val (633 imgs).
+# Identical in both arms: init (stock general), 3 heads, augs (default + jpeg), bs 2, lr, schedule
+# matched on STEPS (8,800 steps/ep x 34 = 299k steps; relaxed-loss phase = second half), no early stopping.
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+resume: runs/frozen-enc/enc-general.pth     # exact tensor copy of the stock general BiRefNet Swin-L
+start_epoch: 1
+
+epochs: 34
+finetune_last_epochs: -17
+batch_size: 2
+ckpt_dir: runs/ctrl-pretrain-B
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+save_step: 5
+save_last: 100
+early_stop_patience: 0                      # disabled: keeps the step budgets matched
+early_stop_min_delta: 0.0
+
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: heads
+multidecoder_views: "interior,interior_details,cubemap"
+
+train_csv: experiments/controlled-data-pretraining/data/pretrain_B.csv
+train_split_value: train
+val_csv: experiments/controlled-data-pretraining/data/pretrain_B.csv
+val_split_value: val
+num_workers: 8
+
+preproc_methods: "flip,enhance,rotate,blur,crop,letterbox,jpeg"
+jpeg_prob: 0.5
+jpeg_quality: [70, 95]
+
+balance_views: true
+val_select_metric: macro
+
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: ctrl-pretrain-B
+wandb_entity: meero_rd
+
+contour_radius: 4
