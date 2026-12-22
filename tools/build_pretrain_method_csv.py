@@ -12,6 +12,9 @@ so cube faces of one 360 don't leak across train/val. Writes <out>_train.csv / <
 
 All three experiments train on the SAME files/split — only the decoder architecture differs — so the
 comparison is fair. Rows missing on disk are dropped at load time by dataset.py.
+
+Outputs live in experiments/pretrain-methods/data/ (not next to index.csv), so image/mask paths are
+written ABSOLUTE — relative index.csv paths would no longer resolve against the CSV's own folder.
 """
 import argparse
 import csv
@@ -23,6 +26,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CSVD = os.path.join(HERE, 'data', 'interior_segmentation')
+EXPD = os.path.join(HERE, 'experiments', 'pretrain-methods', 'data')
 ROOTS = [os.path.join(HERE, 'data_link'), HERE, CSVD]
 
 
@@ -36,14 +40,18 @@ def _resolve(rel):
     return os.path.join(ROOTS[0], rel)
 
 
+def _abs(rel):
+    return os.path.abspath(_resolve(rel)) if rel else rel
+
+
 def _present(row):
     ip = row.get('image_path') or row.get('image') or ''
     mp = row.get('mask_path') or row.get('mask') or ''
     return bool(ip) and bool(mp) and os.path.isfile(_resolve(ip)) and os.path.isfile(_resolve(mp))
 
 
-def _load(name):
-    with open(os.path.join(CSVD, name)) as f:
+def _load(name, d=CSVD):
+    with open(os.path.join(d, name)) as f:
         return list(csv.DictReader(f))
 
 
@@ -62,7 +70,7 @@ def collect():
     for r in details:
         r['view'] = 'interior_details'
 
-    cube = _load('ft_decoder_cubemap_newdata.csv')
+    cube = _load('ft_decoder_cubemap_newdata.csv', EXPD)
     for r in cube:
         r['view'] = 'cubemap'
     return interior, details, cube
@@ -94,7 +102,7 @@ def split_by_pano(rows, val_frac, seed):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--out', default=os.path.join(CSVD, 'pretrain_method_3cat.csv'))
+    ap.add_argument('--out', default=os.path.join(EXPD, 'pretrain_method_3cat.csv'))
     ap.add_argument('--val', type=float, default=0.1)
     ap.add_argument('--seed', type=int, default=42)
     ap.add_argument('--present-only', action='store_true',
@@ -136,7 +144,8 @@ def main():
             w = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
             w.writeheader()
             for r in rows:
-                w.writerow(r)
+                w.writerow({**r, 'image_path': _abs(r.get('image_path') or r.get('image') or ''),
+                            'mask_path': _abs(r.get('mask_path') or r.get('mask') or '')})
 
     write(base + '_train' + ext, train)
     write(base + '_test' + ext, val)

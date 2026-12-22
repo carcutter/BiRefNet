@@ -28,8 +28,8 @@ multidecoder_mode: decoders
 multidecoder_views: "interior,interior_details,cubemap"
 
 # Same 3-category data/split as the pretraining-method runs (cubemap val pano-disjoint).
-train_csv: data/interior_segmentation/pretrain_method_3cat_train.csv
-val_csv: data/interior_segmentation/pretrain_method_3cat_test.csv
+train_csv: experiments/pretrain-methods/data/pretrain_method_3cat_train.csv
+val_csv: experiments/pretrain-methods/data/pretrain_method_3cat_test.csv
 num_workers: 8
 
 balance_views: true                # each view equally often...

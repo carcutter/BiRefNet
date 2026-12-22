@@ -212,7 +212,8 @@ relaxed-loss phase last 14 ep, early stop patience 8.
 
 | Model | Config | Result (macro; per-view on stage-1 val) |
 |---|---|---|
-| broad-pretrain-heads | `broad-pretrain-heads.yaml` | **0.8183 @ ep27** (ran all 28 ep; finished 2026-11-25); interior 0.7821 / interior_details 0.8229 / exterior_details 0.7842 / cubemap 0.8840 — stage-1 val (982 imgs), not comparable to earlier val sets; stage 2 pending |
+| broad-pretrain-heads | `broad-pretrain-heads.yaml` | **0.8183 @ ep27** (ran all 28 ep; finished 2026-11-25); interior 0.7821 / interior_details 0.8229 / exterior_details 0.7842 / cubemap 0.8840 — stage-1 val (982 imgs), not comparable to earlier val sets |
+| broad-pretrain-heads-cont | `broad-pretrain-heads-cont.yaml` | **0.8296 @ ep37** (early-stopped ep45, finished 2026-12-01; +0.0113 over ep27); interior 0.7966 / interior_details 0.8472 / exterior_details 0.7850 / cubemap 0.8895 on stage-1 val. Plateaued ~0.825 over ep38–45. `best.pth` = ep37. Continues `epoch_28.pth` for up to 30 more epochs (29–58), early stop patience 8, because stage-1 val macro was still rising at ep 28 (+0.005 / 10 ep over the last 10) while the old heads encoder had plateaued. Same data/augs/heads; relaxed-loss phase throughout, decay continued from ep 28 (`relaxed_epochs_done: 14`); AdamW moments restart (not in checkpoints). Run dir `runs/broad-pretrain-heads-cont/` |
 
 ### Broad pretraining — stage 2 (frozen encoder + 3 per-view decoders)
 
@@ -225,8 +226,47 @@ compare on the **clean** subset (`old_encoder_seen=no`: interior 1,086 · interi
 
 | Arm | Config | Frozen encoder | Result (test macro; clean-test macro) |
 |---|---|---|---|
-| broad | `finetune3dec-broad.yaml` | broad-pretrain-heads ep27 (DIS-590 init) | _running_ |
-| oldheads | `finetune3dec-oldheads.yaml` | pretrain-method-heads ep34 (general init) | _queued_ |
+| broad | `finetune3dec-broad.yaml` | broad-pretrain-heads ep27 (DIS-590 init) | best val 0.8355 @ ep24 (ran all 30 ep); test macro 0.8174; **clean-test macro 0.8003** |
+| broadcont | `finetune3dec-broadcont.yaml` | broad-pretrain-heads-cont ep37 (0.8296 stage-1 val) — init `runs/frozen-enc/enc-broad-heads-cont.pth` (bb.* from cont best.pth, all other tensors identical to enc-broad-heads.pth) | best val 0.8401 @ ep19 (early-stopped ep25); test macro 0.8219; **clean-test macro 0.8055**; otherwise identical to `broad` |
+| oldheads | `finetune3dec-oldheads.yaml` | pretrain-method-heads ep34 (general init) | best val 0.8537 @ ep22 (early-stopped ep28; val leak-inflated); test macro 0.8401; **clean-test macro 0.8098** |
+
+Clean-test B−A (broad − old): macro −0.0095 [−0.0251, +0.0013], interior −0.0063 [−0.0129, +0.0002],
+interior_details −0.0029 [−0.0145, +0.0087]; cubemap n=12, not comparable (`experiments/broad-pretraining/results_clean.csv`).
+Clean-test broadcont − old: macro −0.0043 [−0.0142, +0.0041], interior +0.0031 [−0.0034, +0.0096],
+interior_details −0.0033 [−0.0180, +0.0110] (`results_clean_broadcont.csv`). Clean-test broadcont − broad (longer
+stage-1 pretraining alone): macro +0.0052 [−0.0009, +0.0131], interior +0.0094 [+0.0047, +0.0142], interior_details −0.0004.
+
+### Broad pretraining — stage 3 (short full-finetune "alignment")
+
+Starts from each stage-2 `best.pth`, **unfreezes the encoder** and trains encoder + 3 decoders together:
+5 ep, lr 1e-6 (stage 2 was 1.41e-5 decoder-only), batch 2, no early stop, ckpt every epoch. Same data /
+augs / views / macro selection as stage 2. Loss stays in the relaxed phase, decay continued from each
+arm's best stage-2 epoch (`relaxed_epochs_done`). Run back-to-back on one L40S (~1.6 h/epoch each).
+
+| Arm | Config | Init | Result (test macro; clean-test macro) |
+|---|---|---|---|
+| align-oldheads | `align-oldheads.yaml` | finetune3dec-oldheads best (ep22; 12 relaxed ep) | best val 0.8536 @ ep3 (stage-2 0.8537); test macro 0.8437; **clean-test macro 0.8151** (+0.0053 [+0.0014, +0.0091] vs frozen; interior_details +0.0127 sig.) |
+| align-broadcont | `align-broadcont.yaml` | finetune3dec-broadcont best (ep19; 9 relaxed ep) | best val 0.8364 @ ep5 (stage-2 0.8401); test macro 0.8242; **clean-test macro 0.8058** (+0.0003 [−0.0033, +0.0038] vs frozen) |
+
+Clean-test align-broadcont − align-oldheads: macro −0.0093 [−0.0210, −0.0007], interior +0.0027 [−0.0040, +0.0094],
+interior_details −0.0133 [−0.0270, −0.0002] (`experiments/broad-pretraining/results_clean_align-oldheads_vs_align-broadcont.csv`).
+Alignment helped the old encoder (mainly interior_details) but not the broad one, so the gap re-opened.
+
+### Controlled "more data" pretraining (same conditions, only data differs)
+
+See [`experiments/controlled-data-pretraining/`](experiments/controlled-data-pretraining/README.md).
+Stage 1 heads mode, **3 heads** (interior / interior_details / cubemap), init **stock general**
+(`runs/frozen-enc/enc-general.pth`), augs default **+ jpeg only**, bs 2, 1024² fp16, balanced sampling,
+macro selection on a **shared 633-image val**, **step-matched** (~298k steps, relaxed loss = second
+half), no early stop. Stage 2: frozen encoder + 3 decoders (stock general decoder ×3), finetuning.csv,
+default + jpeg, bs 8, ≤30 ep, patience 6. Scored on the full test split (3,644, unseen by both).
+
+| Model | Config | Data / schedule | Result |
+|---|---|---|---|
+| ctrl-pretrain-A | `ctrl-pretrain-A.yaml` | old sources, 12,131 train (interior 6,313) · 49 ep × 6,065 | _running_ |
+| ctrl-pretrain-B | `ctrl-pretrain-B.yaml` | more data, 17,601 train (interior 11,783) · 34 ep × 8,800 | _queued_ |
+| ctrl-finetune-A | `ctrl-finetune-A.yaml` | frozen ctrl-pretrain-A + 3 decoders | _queued_ |
+| ctrl-finetune-B | `ctrl-finetune-B.yaml` | frozen ctrl-pretrain-B + 3 decoders | _queued_ |
 
 ## External / third-party
 

@@ -152,6 +152,8 @@ dmypy.json
 .pyre/
 
 data/
+# Experiment-specific split CSVs are versioned with their experiment.
+!experiments/*/data/
 weights/
 
 # Training scaffold (YAML/CSV workflow)

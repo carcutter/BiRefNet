@@ -30,8 +30,8 @@ multidecoder_mode: heads
 multidecoder_views: "interior,interior_details,cubemap"   # head index = position in this list
 
 # ---- Dataset / split ----
-train_csv: data/interior_segmentation/pretrain_method_3cat_train.csv
-val_csv: data/interior_segmentation/pretrain_method_3cat_test.csv
+train_csv: experiments/pretrain-methods/data/pretrain_method_3cat_train.csv
+val_csv: experiments/pretrain-methods/data/pretrain_method_3cat_test.csv
 num_workers: 8
 
 # ---- Multi-domain training knobs ----

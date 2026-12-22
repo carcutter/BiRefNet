@@ -1,0 +1,71 @@
+# CONTINUATION of broad-pretrain-heads (experiments/broad-pretraining): +30 epochs (29-58) with
+# early stopping, because the stage-1 val score was still rising at epoch 28 while the old heads
+# encoder had plateaued. Resumes the epoch-28 weights (optimizer state is not in checkpoints, so
+# AdamW restarts its moments) and stays in the relaxed-loss phase, continuing its per-epoch decay
+# from where epoch 28 left it (relaxed_epochs_done: 14 = epochs 15-28).
+#
+# Data: data/interior_segmentation/pretraining.csv (tools/build_broad_pretrain_csv.py) — train split
+# of every source only; `split` marks stage-1 train (18,668) / val (982, checkpoint selection only).
+#   interior 11,783/620 (gold 8 folders + 135/7 equirect panos) · interior_details 5,008/264 ·
+#   exterior_details 1,067/56 · cubemap 810/42 (360 held out by panorama).
+#   The source test splits (3,925) are NOT in this file — kept untouched for final evaluation.
+# Schedule: 28 epochs x 9,334 steps = 261k steps ~= the 266k of the 40-epoch heads run; the relaxed
+# loss phase (finetune_last_epochs) is the last 14 epochs, keeping its half-and-half shape.
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+# ---- Base init ----
+# Official public DIS-pretrained BiRefNet Swin-L (the base of the coarse model lineage). 754 tensors,
+# loads strict; the 4 heads are cloned from its output conv. (A first launch from the stock general
+# checkpoint was stopped at epoch 1 on 2026-11-23: runs/broad-pretrain-heads_aborted-general-init.)
+resume: runs/broad-pretrain-heads/epoch_28.pth   # epoch_st parsed from the name -> starts at 29
+
+# ---- Training loop ----
+epochs: 58                     # 28 done + 30 more (cap; early stopping usually ends sooner)
+finetune_last_epochs: -30      # relaxed for every resumed epoch (epoch > 58-30 = 28)
+relaxed_epochs_done: 14        # epoch 28 had already compounded 14 relaxed-loss decays
+batch_size: 2                  # same as the heads run (full Swin-L @1024)
+ckpt_dir: runs/broad-pretrain-heads-cont
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+# ---- Checkpointing / early stop ----
+save_step: 4
+save_last: 100
+early_stop_patience: 8
+early_stop_min_delta: 0.0
+
+# ---- Model ----
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: heads
+multidecoder_views: "interior,interior_details,exterior_details,cubemap"   # head index = position
+
+# ---- Dataset / split (one file, filtered by its split column) ----
+train_csv: data/interior_segmentation/pretraining.csv
+train_split_value: train
+val_csv: data/interior_segmentation/pretraining.csv
+val_split_value: val
+num_workers: 8
+
+# ---- Augmentations (default set + the two new robustness augs) ----
+preproc_methods: "flip,enhance,rotate,blur,crop,letterbox,aspect,jpeg"
+aspect_prob: 0.3
+aspect_range: [0.5, 2.0]
+aspect_min_area: 0.5
+jpeg_prob: 0.5
+jpeg_quality: [70, 95]
+
+# ---- Multi-domain training knobs ----
+balance_views: true            # each of the 4 views drawn equally often
+val_select_metric: macro       # best.pth = mean of per-view Contour_mIoU
+
+# ---- Experiment logging ----
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: broad-pretrain-heads-cont
+wandb_entity: meero_rd
+
+# ---- Metrics ----
+contour_radius: 4

@@ -1,0 +1,57 @@
+# Stage 3 of experiments/broad-pretraining, arm: broadcont — short FULL finetune ("alignment").
+# Unfreezes the encoder and trains encoder + 3 per-view decoders together for 5 epochs at a small lr,
+# starting from finetune3dec-broadcont/best.pth (ep19). Same data/augs/views/selection as stage 2.
+# Changes vs finetune3dec-broadcont.yaml: freeze_bb false, lr 1e-6 (stage 2: 1.41e-5 decoder-only),
+# batch 2 (full Swin-L @1024 fits 2, as in stage-1 pretraining), 5 epochs, no early stop, ckpt every ep.
+# Loss: stays in the relaxed phase (BCE off, IoU/MAE decaying), continuing the decay from where the
+# best stage-2 epoch was (9 relaxed epochs: stage 2 relaxed from ep11 = 30 + (-20) + 1).
+# Precedence (strict): argparse defaults < this file < CLI flags. Unknown keys fail loudly.
+
+resume: runs/finetune3dec-broadcont/best.pth
+start_epoch: 1
+freeze_bb: false
+
+epochs: 5
+lr: 1.0e-6
+finetune_last_epochs: -5
+relaxed_epochs_done: 9
+batch_size: 2
+ckpt_dir: runs/align-broadcont
+dist: false
+use_accelerate: false
+smoke_test: 0
+
+save_step: 1
+save_last: 100
+early_stop_patience: 0
+early_stop_min_delta: 0.0
+
+bb: swin_v1_l
+input_size: 1024
+mixed_precision: fp16
+multidecoder_mode: decoders
+multidecoder_views: "interior,interior_details,cubemap"
+
+train_csv: data/interior_segmentation/finetuning.csv
+train_split_value: train
+val_csv: data/interior_segmentation/finetuning.csv
+val_split_value: val
+num_workers: 8
+
+preproc_methods: "flip,enhance,rotate,blur,crop,letterbox,aspect,jpeg"
+aspect_prob: 0.3
+aspect_range: [0.5, 2.0]
+aspect_min_area: 0.5
+jpeg_prob: 0.5
+jpeg_quality: [70, 95]
+
+balance_views: true
+view_homogeneous_batches: true
+val_select_metric: macro
+
+logger: tensorboard,mlflow
+wandb_project: birefnet-interior
+wandb_run_name: align-broadcont
+wandb_entity: meero_rd
+
+contour_radius: 4

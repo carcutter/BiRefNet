@@ -174,8 +174,12 @@ class BiRefNet(
 
     def load_single_decoder_pretrained(self, state_dict):
         """Load a SINGLE-decoder checkpoint, broadcasting its decoder (and output-head) weights
-        into every per-view decoder/head so all views start from the pretrained decoder."""
+        into every per-view decoder/head so all views start from the pretrained decoder.
+        A checkpoint that already has per-view weights (resuming a multidecoder run) loads them as-is:
+        broadcasting would overwrite the trained heads/decoders with the stale single one."""
         res = self.load_state_dict(state_dict, strict=False)
+        if any(k.startswith('decoders.') or '.conv_out1_heads.' in k for k in state_dict):
+            return res
         if self._md_mode == 'decoders' and hasattr(self, 'decoders'):
             dec_sd = {k[len('decoder.'):]: v for k, v in state_dict.items() if k.startswith('decoder.')}
             for d in self.decoders:

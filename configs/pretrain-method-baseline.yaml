@@ -35,8 +35,8 @@ mixed_precision: fp16
 multidecoder_mode: single
 
 # ---- Dataset / split (explicit 3-category train/val) ----
-train_csv: data/interior_segmentation/pretrain_method_3cat_train.csv
-val_csv: data/interior_segmentation/pretrain_method_3cat_test.csv
+train_csv: experiments/pretrain-methods/data/pretrain_method_3cat_train.csv
+val_csv: experiments/pretrain-methods/data/pretrain_method_3cat_test.csv
 num_workers: 8
 
 # ---- Multi-domain training knobs ----

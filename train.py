@@ -233,6 +233,13 @@ def build_parser():
     p.add_argument('--finetune_last_epochs', default=None, type=int,
                    help='Override config.finetune_last_epochs (negative N: relaxed loss — BCE off, '
                         'IoU/MAE decaying — for the last N epochs). General task default -20.')
+    p.add_argument('--relaxed_epochs_done', default=0, type=int,
+                   help='Relaxed-loss epochs the --resume checkpoint already went through. The decay '
+                        'compounds once per epoch in memory, so a resumed run re-applies it this many '
+                        'times to continue from the same loss weights instead of restarting the decay.')
+    p.add_argument('--lr', default=None, type=float,
+                   help='Absolute learning rate; overrides config.lr (and its sqrt-batch scaling). '
+                        'E.g. a small lr for a short full-finetune alignment after a frozen-encoder run.')
     p.add_argument('--start_epoch', default=None, type=int,
                    help='Force the starting epoch (overrides parsing epoch_N from the --resume '
                         'filename). Use when finetuning from a base checkpoint whose name has an epoch.')
@@ -318,6 +325,8 @@ if args.batch_size is not None:
     config.lr *= math.sqrt(args.batch_size / config.batch_size)
     config.num_workers = max(4, args.batch_size)
     config.batch_size = args.batch_size
+if args.lr is not None:
+    config.lr = args.lr
 # Explicit --num_workers wins over the batch-size-derived value above (smoke still forces 0 below).
 config.num_workers = args.num_workers
 # Explicit --mixed_precision (CLI/YAML) overrides the config.py default (applies to both paths).
@@ -969,20 +978,24 @@ class Trainer:
             loss.backward()
             self.optimizer.step()
 
+    def relax_loss(self):
+        # One epoch of the relaxed-loss decay (compounds: called once per relaxed epoch).
+        if config.task == 'Matting':
+            self.pix_loss.lambdas_pix_last['mae'] *= 1
+            self.pix_loss.lambdas_pix_last['mse'] *= 0.9
+            self.pix_loss.lambdas_pix_last['ssim'] *= 0.9
+        else:
+            self.pix_loss.lambdas_pix_last['bce'] *= 0
+            self.pix_loss.lambdas_pix_last['ssim'] *= 1
+            self.pix_loss.lambdas_pix_last['iou'] *= 0.5
+            self.pix_loss.lambdas_pix_last['mae'] *= 0.9
+
     def train_epoch(self, epoch):
         global logger_loss_idx
         self.model.train()
         self.loss_dict = {}
         if epoch > args.epochs + config.finetune_last_epochs:
-            if config.task == 'Matting':
-                self.pix_loss.lambdas_pix_last['mae'] *= 1
-                self.pix_loss.lambdas_pix_last['mse'] *= 0.9
-                self.pix_loss.lambdas_pix_last['ssim'] *= 0.9
-            else:
-                self.pix_loss.lambdas_pix_last['bce'] *= 0
-                self.pix_loss.lambdas_pix_last['ssim'] *= 1
-                self.pix_loss.lambdas_pix_last['iou'] *= 0.5
-                self.pix_loss.lambdas_pix_last['mae'] *= 0.9
+            self.relax_loss()
 
         self.loss_log.reset()
         for batch_idx, batch in enumerate(self.train_loader):
@@ -1035,6 +1048,11 @@ def main():
         data_loaders=init_data_loaders(to_be_distributed),
         model_opt_lrsch=init_models_optimizers(args.epochs, to_be_distributed)
     )
+    for _ in range(args.relaxed_epochs_done):
+        trainer.relax_loss()
+    if args.relaxed_epochs_done:
+        logger.info('Resumed relaxed-loss decay after {} epochs: lambdas_pix_last={}'.format(
+            args.relaxed_epochs_done, trainer.pix_loss.lambdas_pix_last))
 
     def _state_dict():
         if args.use_accelerate:

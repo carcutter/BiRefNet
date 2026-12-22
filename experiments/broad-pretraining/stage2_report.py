@@ -5,6 +5,8 @@ Joins the per-image results of tools/eval_views.py with finetuning.csv's `old_en
 runs the paired bootstrap comparison (../frozen-encoder-three-decoders/compare_paired.py) twice:
 on the FULL test split and on the CLEAN subset (old_encoder_seen=no — unseen by both encoders).
 Writes results_full.csv / results_clean.csv here. A = old heads encoder, B = new broad encoder.
+Optional argv[1] picks another B arm (eval/test_<arm>.csv), e.g. `broadcont`; its outputs get a
+`_<arm>` suffix so the original broad results are kept.
 """
 import csv, os, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,7 +18,9 @@ flag = {}
 for r in csv.DictReader(open(os.path.join(ROOT, 'data/interior_segmentation/finetuning.csv'))):
     if r['split'] == 'test':
         flag[os.path.realpath(r['mask_path'])] = r['old_encoder_seen']
-A, B = (os.path.join(HERE, 'eval', f) for f in ('test_oldheads.csv', 'test_broad.csv'))
+ARM = sys.argv[1] if len(sys.argv) > 1 else 'broad'
+SUFFIX = '' if ARM == 'broad' else '_' + ARM
+A, B = (os.path.join(HERE, 'eval', f) for f in ('test_oldheads.csv', 'test_{}.csv'.format(ARM)))
 for name, keep in (('full', lambda f: True), ('clean', lambda f: f == 'no')):
     tmp = []
     for src in (A, B):
@@ -25,10 +29,10 @@ for name, keep in (('full', lambda f: True), ('clean', lambda f: f == 'no')):
         w = csv.DictWriter(t, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows); t.close()
         tmp.append(t.name)
     res = paired(*tmp)
-    out = os.path.join(HERE, 'results_{}.csv'.format(name))
+    out = os.path.join(HERE, 'results_{}{}.csv'.format(name, SUFFIX))
     with open(out, 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=list(res[0])); w.writeheader(); w.writerows(res)
-    print('\n== {} test (A = old heads encoder, B = new broad encoder) =='.format(name.upper()))
+    print('\n== {} test (A = old heads encoder, B = {}) =='.format(name.upper(), ARM))
     print('{:17s} {:>5s} {:>8s} {:>8s} {:>8s}  {:>20s} {:>7s}'.format('view', 'n', 'A', 'B', 'B-A', '95% CI', 'B wins'))
     for r in res:
         if r['metric'] == 'contour_miou':
